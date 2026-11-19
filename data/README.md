@@ -1,9 +1,10 @@
-# data/ (ignorado en git salvo este fichero)
+# data/ (git-ignored except this file)
 
 ```
-raw/<GAL>/*.fits     cubos de entrada de Polis (clon APFS de Sample4Victor_14April2024)
-oracle/              resultados de referencia del legacy (Máster 2025, v3.0 2024)
-legacy_runs_v1/      salidas del código de main (oct 2025, con bugs), conservadas
+raw/muse/<GAL>/*.fits   input cubes from P. Papaderos (MUSE sample, 15 galaxies)
+raw/califa/             reserved for a future CALIFA sample
+oracle/                 reference outputs of the legacy code (2025 Master, 2024 v3.0)
+legacy_runs_v1/         outputs of the v1 code on main (Oct 2025, known bugs), kept as is
 ```
 
-No borrar nada aquí sin permiso.
+Do not delete anything here without permission.

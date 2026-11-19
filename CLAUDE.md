@@ -1,11 +1,13 @@
 @AGENTS.md
 
-## Específico de Claude
+## Claude-specific
 
-- Idioma: español, directo y crítico. Si algo del plan no tiene sentido, decirlo.
-- Antes de tocar física (ver regla 1), explicar el cambio y esperar confirmación.
-- Commits pequeños y con sentido en `v2`, terminados con la línea de coautoría de Claude.
-- Al cerrar una fase, informar de: qué se hizo, qué se verificó y cómo, qué no se verificó y qué
-  decisiones necesitan OK.
-- Lo que sea física fuera de alcance (remuestreo, oscurecimiento, PSF del instrumento, ruido,
-  n fijo) se apunta en `docs/physics_backlog.md`; no se implementa.
+- Talk to the maintainer in Spanish, directly and critically; everything written to the repo is
+  in English.
+- Before touching physics (rule 1), explain the change and wait for confirmation.
+- Never commit before the maintainer has reviewed the diff and said OK. Then: small, meaningful
+  commits on `v2`, ending with Claude's co-author line.
+- When closing a phase, report: what was done, what was verified and how, what was not
+  verified, and which decisions need approval.
+- Out-of-scope physics (resampling, dimming, instrument PSF, noise, fixed-n strategy) goes into
+  `docs/physics_backlog.md`; it is not implemented.

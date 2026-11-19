@@ -1,67 +1,68 @@
 # AGENTS.md — CMOD
 
-Instrucciones para cualquier agente de código (y humano) que trabaje en este repo.
+Instructions for any coding agent (and human) working in this repository.
 
-## Proyecto
+## Project
 
-**CMOD** mide cómo cambian los parámetros morfológicos (n, R_e, q, PA, magnitud) de una galaxia
-local al llevarla a mayor z, según el efecto CMOD (Papaderos, Östlin & Breda 2023, A&A 673, A30).
-Entrada: cubos de Polis Papaderos (`<gal>_VBINxxx_SL_zSimJ_<filtro>.fits`), 109 frames de z=0 a
-5.4 con Δz=0.05, en mag/arcsec², 0.2″/px, Zp=25, con padding = 0 y valores constantes por celdas
-de Voronoi. Ajuste Sérsic con GALFIT 3.0.5 e imfit 1.9.0.
+**CMOD** measures how the morphological parameters (n, R_e, q, PA, magnitude) of a local galaxy
+change when it is moved to higher z, following the CMOD effect (Papaderos, Östlin & Breda 2023,
+A&A 673, A30). Input: cubes produced by Polychronis Papaderos
+(`<gal>_VBINxxx_SL_zSimJ_<filter>.fits`), 109 frames from z=0 to 5.4 with Δz=0.05, in
+mag/arcsec², 0.2″/px, Zp=25, padding = 0 and constant values over Voronoi cells. Sérsic fits with
+GALFIT 3.0.5 and imfit 1.9.0.
 
-Estado del proyecto, historia del código y bugs conocidos: nota de la bóveda
-`02 - PROYECTOS/TFG/CMOD - Estado del proyecto (2026-11).md` (fuente de verdad).
+Project status, code history and known bugs live in the maintainer's notes (outside this repo).
 
-## Reglas críticas
+## Critical rules
 
-1. **Física intocable sin permiso.** No cambiar cosmología, conversiones fotométricas,
-   normalización de la PSF, remuestreo ni oscurecimiento sin explicar qué cambia y por qué y
-   recibir el OK del responsable. La rama `v2` primero **migra** la física del código del
-   Máster (2025); la corrige después, pieza a pieza.
-2. **`legacy/` es de solo lectura.** Se ejecuta para generar oráculos; nunca se arregla. Ningún
-   formateador ni hook lo toca (excluido en ruff, mypy y pre-commit).
-3. **Nada sin test.** Cada función migrada lleva un test contra la salida del legacy (oráculo).
-4. **Datos fuera de git.** `data/` y `runs/` están ignorados. En git solo van recortes
-   minúsculos en `tests/data/`. No borrar nada en `data/`, `CMOD_local/`, `TFG_scripts/` ni
-   `Sample4Victor_*`.
-5. **Git:** trabajo en `v2`; `main` y sus tags no se tocan. Sin push, PR ni reescritura del
-   historial sin permiso.
+1. **Physics is untouchable without approval.** Do not change cosmology, photometric
+   conversions, PSF normalisation, resampling or dimming without explaining what changes and why
+   and getting the maintainer's OK. Branch `v2` first **migrates** the physics of the 2025 code;
+   fixes come afterwards, one piece at a time.
+2. **`legacy/` is read-only.** It is run to produce oracles; it is never fixed. No formatter or
+   hook touches it (excluded from ruff, mypy and pre-commit).
+3. **Nothing without a test.** Every migrated function has a test against the legacy output
+   (the oracle).
+4. **Data stays out of git.** `data/` and `runs/` are ignored. Only tiny fixtures in
+   `tests/data/` are committed. Never delete anything in `data/`.
+5. **Git:** work happens on `v2`; `main` and its tags are left alone. No commit without the
+   maintainer's review; no push, PR or history rewrite without permission.
 
-## Stack y convenciones
+## Stack and conventions
 
-- Python ≥ 3.10 (desarrollo en 3.13), gestionado con **uv** (`pyproject.toml` + `uv.lock` en
-  git). Nunca `pip`. Versión con hatch-vcs a partir de las tags de git.
-- Layout `src/`: paquete en `src/cmod/`, tests en `tests/`.
-- Configuración: **TOML** para el proyecto (`pyproject.toml`); **YAML** para las ejecuciones
-  (`configs/`), validado con pydantic. Pocos ficheros genéricos: los valores por defecto, una
-  tabla de galaxias y un YAML pequeño por ejecución que solo sobrescribe lo que cambia.
-- `pathlib` siempre; nunca `os.chdir`. GALFIT/IMFIT se ejecutan con `cwd=` en un directorio
-  temporal propio por ajuste, comprobando `returncode` y con timeout.
-- `logging`, nunca `print` (ruff `T20`). Nada de `warnings.filterwarnings("ignore")` global.
-- Tipos en todas las funciones. Validar entradas con `raise ValueError`, no con `assert`.
-- Funciones puras para la física (arrays dentro, arrays fuera); la E/S, en los bordes.
-- Un fallo de ajuste no desaparece: queda en la tabla de resultados con su estado.
+- Python ≥ 3.10 (developed on 3.13), managed with **uv** (`pyproject.toml` + `uv.lock` in git).
+  Never `pip`. Version from git tags via hatch-vcs.
+- `src/` layout: package in `src/cmod/`, tests in `tests/`.
+- Configuration: **TOML** for the project (`pyproject.toml`); **YAML** for runs (`configs/`),
+  validated with pydantic. Few generic files: defaults, one galaxy table and a small YAML per
+  run that only overrides what changes.
+- Everything in English: code, docstrings, comments, docs, commit messages.
+- `pathlib` always; never `os.chdir`. GALFIT/IMFIT run with `cwd=` in their own temporary
+  directory per fit, checking `returncode` and with a timeout.
+- `logging`, never `print` (ruff `T20`). No global `warnings.filterwarnings("ignore")`.
+- Type hints on every function. Validate inputs with `raise ValueError`, not `assert`.
+- Pure functions for the physics (arrays in, arrays out); I/O at the edges.
+- A failed fit never disappears: it stays in the results table with its status.
 
-## Salidas
+## Outputs
 
-Cada ejecución escribe en `runs/<fecha>_<nombre>/`:
+Each run writes to `runs/<date>_<name>/`:
 
 ```
-manifest.json          commit, versiones de Python/paquetes/GALFIT/IMFIT, md5 de entradas
-config.yaml            configuración resuelta (tras aplicar valores por defecto)
-results.parquet        una tabla: galaxia, filtro, z, programa, etapa, versión + parámetros
+manifest.json          commit, Python/package/GALFIT/IMFIT versions, input md5s
+config.yaml            resolved configuration (after applying defaults)
+results.parquet        one table: galaxy, filter, z, program, stage, version + parameters
 cmod.log
-work/<gal>/<filtro>/   intermedios (FITS, ficheros de entrada de GALFIT/IMFIT), solo si se piden
+work/<gal>/<filter>/   intermediates (FITS, GALFIT/IMFIT input files), only if requested
 ```
 
 ## Tests
 
-- `tests/unit/`: rápidos, sin binarios ni datos pesados. Se ejecutan en CI.
-- `tests/oracle/`: comparan contra los resultados del legacy guardados en `data/oracle/`.
-- Marcadores `galfit`, `imfit`, `oracle`, `slow`: se omiten solos si falta el recurso.
+- `tests/unit/`: fast, no binaries, no heavy data. Run in CI.
+- `tests/oracle/`: compare against the legacy reference runs stored in `data/oracle/`.
+- Markers `galfit`, `imfit`, `oracle`, `slow`: skipped automatically when the resource is missing.
 
-## Rutina de calidad (antes de dar algo por terminado)
+## Quality routine (before calling anything done)
 
 ```bash
 uv run ruff format .
@@ -70,19 +71,20 @@ uv run mypy
 uv run pytest
 ```
 
-`pre-commit` ejecuta lo mismo en cada commit; la CI de GitHub ejecuta pre-commit y pytest.
+`pre-commit` runs the same checks on every commit; GitHub CI runs pre-commit and pytest.
 
-## Estructura
+## Layout
 
 ```
-src/cmod/          paquete
-tests/unit/        tests rápidos
-tests/oracle/      tests de paridad con el legacy
-tests/data/        datos de prueba minúsculos (únicos FITS en git)
-configs/           defaults, tabla de galaxias, runs/*.yaml
-legacy/            código antiguo congelado (solo lectura), ver legacy/README.md
-scripts/           utilidades (reproducción del legacy, comparación con oráculos)
-data/              ignorado: raw/ (cubos), oracle/ (referencias), legacy_runs_v1/ (salidas de main)
-runs/              ignorado: salidas de ejecuciones
-docs/              documentación y decisiones
+src/cmod/          package
+tests/unit/        fast tests
+tests/oracle/      parity tests against the legacy code
+tests/data/        tiny fixtures (the only FITS files in git)
+configs/           defaults, galaxy table, runs/*.yaml
+legacy/            frozen old code (read-only), see legacy/README.md
+scripts/           utilities (legacy reproduction, oracle comparison)
+data/              ignored: raw/<survey>/ (input cubes), oracle/ (references),
+                   legacy_runs_v1/ (outputs of the v1 code on main)
+runs/              ignored: run outputs
+docs/              documentation and decisions
 ```

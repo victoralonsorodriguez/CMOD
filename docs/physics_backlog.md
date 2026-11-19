@@ -1,8 +1,8 @@
-# Backlog de física (para la sesión de física, no implementar en la migración)
+# Physics backlog (for the physics session; not implemented during the migration)
 
-Lista de bugs confirmados y preguntas abiertas: nota de estado de la bóveda, §6 y §10.
+Confirmed bugs and open questions are tracked in the maintainer's project status notes.
 
-Encontrado durante la migración:
+Found during the migration:
 
-- IMFIT del Máster se lanza con `--gain 4.76 --readnoise 5.0625 --sky 100`, fijados en el
-  código. Revisar su origen y si tienen sentido para cubos sintéticos sin ruido.
+- The 2025 IMFIT runs use `--gain 4.76 --readnoise 5.0625 --sky 100`, hard-coded. Check where
+  these values come from and whether they make sense for noiseless synthetic cubes.
