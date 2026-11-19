@@ -11,14 +11,12 @@ The numerics are kept as in 2025, including choices that look wrong; they are li
 
 - the ``sigma`` passed to ``curve_fit`` is ``ln(intens_err)``, not the error of ``ln I``;
 - ``b_n`` uses the truncated asymptotic expansion ``2n - 1/3 + 0.009876/n``;
-- the mean isophote PA (degrees) goes through a radians-to-degrees conversion;
 - results are rounded to 3 decimals, as the 2025 code wrote them.
 """
 
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -31,6 +29,7 @@ __all__ = [
     "ProfileFit",
     "fit_profile",
     "initial_guess",
+    "photutils_to_fit_pa",
     "sersic_b_n",
 ]
 
@@ -155,8 +154,10 @@ def fit_profile(sma: FloatArray, intens: FloatArray, intens_err: FloatArray) -> 
 class InitialGuess:
     """Initial conditions of the z=0 Sérsic fit, rounded as in 2025.
 
-    ``pa_deg`` is the 2025 value: the mean outer isophote PA (photutils, degrees,
-    counter-clockwise from +x) converted as if it were in radians, modulo 360, minus 90.
+    Attributes:
+        isophote_pa_deg: mean PA of the outer isophotes, photutils convention (degrees,
+            counter-clockwise from +x), unrounded.
+        pa_deg: the same PA in the GALFIT/IMFIT convention (:func:`photutils_to_fit_pa`).
     """
 
     profile: ProfileFit
@@ -167,11 +168,29 @@ class InitialGuess:
     disk_h: float
     ellipticity: float
     axis_ratio: float
+    isophote_pa_deg: float
     pa_deg: float
 
 
 def _round(value: float) -> float:
     return round(value, DECIMALS)
+
+
+def photutils_to_fit_pa(pa_deg: float) -> float:
+    """Convert a photutils position angle to the GALFIT/IMFIT convention, in [-90, 90).
+
+    photutils measures the PA of the major axis counter-clockwise from the +x axis; GALFIT
+    ("Up=0, Left=90") and IMFIT measure it counter-clockwise from the +y axis. Both are in
+    degrees and an orientation is defined modulo 180, hence ``(pa - 90)`` folded into
+    [-90, 90). IMFIT input files use [0, 180): add 180 to negative values.
+
+    Note:
+        The 2025 code also converted the value as if it were in radians
+        (``pa * 180 / pi % 360 - 90``), which gave meaningless initial PAs (213.8 deg instead
+        of -54.0 deg for M84 F150W). Fixed on 2026-11-19 with the maintainer's approval.
+    """
+    from_y_axis = pa_deg - 90
+    return (from_y_axis + 90) % 180 - 90
 
 
 def initial_guess(isophotes: Table) -> InitialGuess:
@@ -182,8 +201,8 @@ def initial_guess(isophotes: Table) -> InitialGuess:
     profile = fit_profile(isophotes["sma"], isophotes["intens"], isophotes["intens_err"])
     outer = slice(profile.break_index, None)
     ellipticity = _round(float(np.nanmean(np.asarray(isophotes["ellipticity"][outer]))))
+    # Plain mean: fine while the outer PAs do not straddle the 0/180 wrap (see backlog).
     mean_pa = float(np.nanmean(np.asarray(isophotes["pa"][outer])))
-    pa_deg = _round(_round(mean_pa * (180 / math.pi) % 360) - 90)
     return InitialGuess(
         profile=profile,
         sersic_n=_round(profile.sersic_n),
@@ -193,5 +212,6 @@ def initial_guess(isophotes: Table) -> InitialGuess:
         disk_h=_round(profile.disk_h),
         ellipticity=ellipticity,
         axis_ratio=_round(1 - ellipticity),
-        pa_deg=pa_deg,
+        isophote_pa_deg=mean_pa,
+        pa_deg=_round(photutils_to_fit_pa(mean_pa)),
     )

@@ -6,7 +6,7 @@ Found during the migration:
 
 - The 2025 IMFIT runs use `--gain 4.76 --readnoise 5.0625 --sky 100`, hard-coded. Check where
   these values come from and whether they make sense for noiseless synthetic cubes.
-- **Initial PA is converted twice.** `py_analysis.py` takes the mean isophote `pa` column (already
+- **[FIXED 2026-11-19 in `initial_conditions.photutils_to_fit_pa`] Initial PA is converted twice.** `py_analysis.py` takes the mean isophote `pa` column (already
   in degrees in photutils tables) and passes it through `rad_to_deg_abs` (radians → degrees)
   before subtracting 90°. M84 F150W gets an initial PA of 213.8° (2013.8° in the February-2025
   code, before `% 360` was added) instead of ≈ −54°. GALFIT converges anyway, but the
@@ -55,9 +55,11 @@ Found during the migration:
 
 Approved for after the migration (each one with its own commit and a deliberate oracle update):
 
-- **Fix the centre (0-based → 1-based) and the initial PA conversion** as soon as the
-  GALFIT/IMFIT input writers reproduce the 2025 files: one commit each, with the oracle
-  expectation updated on purpose. The maintainer asked for these first.
+- **Fix the centre (0-based → 1-based)** as soon as the GALFIT/IMFIT input writers
+  reproduce the 2025 files, with the oracle expectation updated on purpose. (The initial PA
+  conversion is already fixed.)
+- The mean outer PA is a plain mean; it breaks if the PAs straddle the 0/180 wrap. Use a
+  circular mean of `2·PA`.
 
 - **Compute counts in float64.** `photometry.surface_brightness_to_counts` keeps the 2025
   float32 arithmetic only for bit parity; the maintainer is fine with float64. The change

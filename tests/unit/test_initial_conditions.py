@@ -65,15 +65,34 @@ def test_fit_profile_rejects_bad_input() -> None:
         ic.fit_profile(sma[:5], intens[:5], err[:5])
 
 
-def test_initial_guess_rounds_and_converts_like_2025() -> None:
+def test_initial_guess_rounds_and_converts_the_pa() -> None:
     guess = ic.initial_guess(_table(pa_deg=40.0, ellipticity=0.2))
     assert guess.ellipticity == 0.2
     assert guess.axis_ratio == 0.8
-    # 2025: the PA in degrees is converted as if it were radians, modulo 360, minus 90.
-    assert guess.pa_deg == round(round(40.0 * 180 / math.pi % 360, 3) - 90, 3)
+    assert guess.isophote_pa_deg == pytest.approx(40.0)
+    assert guess.pa_deg == -50.0  # 40 deg from +x is -50 deg from +y
     assert guess.sersic_n == round(guess.profile.sersic_n, 3)
     assert guess.sersic_re == round(guess.profile.sersic_re, 3)
     assert guess.sersic_ie == round(guess.profile.sersic_ie, 3)
+
+
+@pytest.mark.parametrize(
+    ("photutils_pa", "fit_pa"),
+    [
+        (0.0, -90.0),
+        (35.95, -54.05),
+        (90.0, 0.0),
+        (135.0, 45.0),
+        (179.0, 89.0),
+        (180.0, -90.0),
+        (-30.0, 60.0),
+        (270.0, 0.0),
+    ],
+)
+def test_photutils_to_fit_pa(photutils_pa: float, fit_pa: float) -> None:
+    result = ic.photutils_to_fit_pa(photutils_pa)
+    assert result == pytest.approx(fit_pa)
+    assert -90 <= result < 90
 
 
 def test_initial_guess_averages_only_the_outer_isophotes_and_ignores_nan() -> None:
