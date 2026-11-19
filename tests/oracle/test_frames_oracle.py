@@ -44,7 +44,7 @@ def test_every_frame_is_bit_identical(
     mismatched = []
     for frame, z in zip(counts, redshifts, strict=True):
         expected = np.asarray(fits.getdata(folder / f"{cube}_z{z:.2f}_counts.fits"))
-        filtered = frames.median_filter(frame)
+        filtered = frames.prepare_frame(frame)  # default: 3x3 median filter, as in 2025
         if filtered.dtype != expected.dtype.newbyteorder("=") or not np.array_equal(
             filtered, expected, equal_nan=True
         ):

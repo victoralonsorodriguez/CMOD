@@ -61,3 +61,28 @@ def test_median_filter_rejects_even_or_non_positive_kernel(kernel_size: int) -> 
 def test_median_filter_rejects_cubes() -> None:
     with pytest.raises(ValueError, match="2-D"):
         frames.median_filter(np.zeros((2, 3, 3)))
+
+
+def test_prepare_frame_filters_by_default_like_2025() -> None:
+    frame = np.ones((5, 5), dtype=">f4")
+    frame[2, 2] = 100.0
+    np.testing.assert_array_equal(frames.prepare_frame(frame), frames.median_filter(frame))
+
+
+def test_prepare_frame_without_filter_returns_a_native_copy() -> None:
+    frame = np.ones((5, 5), dtype=">f4")
+    frame[2, 2] = 100.0
+    out = frames.prepare_frame(frame, median_kernel=None)
+    assert out[2, 2] == 100.0
+    assert out.dtype.isnative
+    out[0, 0] = -1.0
+    assert frame[0, 0] == 1.0  # a copy, not a view
+
+
+def test_prepare_frame_uses_the_requested_kernel() -> None:
+    frame = np.random.default_rng(2).random((9, 9))
+    np.testing.assert_array_equal(
+        frames.prepare_frame(frame, median_kernel=5), frames.median_filter(frame, 5)
+    )
+    with pytest.raises(ValueError, match="2-D"):
+        frames.prepare_frame(np.zeros((2, 2, 2)), median_kernel=None)

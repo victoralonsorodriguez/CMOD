@@ -31,7 +31,8 @@ Found during the migration:
   masked, or ignore the padding.
 - The median filter cannot be switched off: `py_analysis.py` applies it when
   `'--inout' not in argv or '--original' not in argv`, which is true unless both flags are
-  given. The new package filters always, as in practice in 2025; make it an explicit option.
+  given. The new package filters by default, as in practice in 2025; `frames.prepare_frame`
+  takes `median_kernel=None` to switch it off (to be exposed in the run config).
 
 Approved for after the migration (each one with its own commit and a deliberate oracle update):
 
@@ -39,6 +40,13 @@ Approved for after the migration (each one with its own commit and a deliberate 
   float32 arithmetic only for bit parity; the maintainer is fine with float64. The change
   moves the counts at the 1e-6 level (and the z=0 isophote PA by up to 3.5°, see
   `legacy/README.md`), so it must go in after the parity tests are in place.
+
+- **Automatic initial geometry for the isophotes.** Replace the fixed start (brightest
+  pixel, sma = 50 px, eps = 0.5, brute-force PA grid 2..178°) with the image moments
+  (`photutils.morphology.data_properties`: centroid, ellipticity, orientation) and an sma
+  from the half-light radius; keep the PA grid only as a fallback.
+- **Coarser isophote step.** `step = 0.01` gives ~583 isophotes and ~60 s per frame; ~0.1
+  should be enough for initial conditions. Check the effect on the fits first.
 
 Before producing the final results:
 

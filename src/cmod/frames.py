@@ -10,7 +10,7 @@ import numpy as np
 import scipy.signal
 from numpy.typing import NDArray
 
-__all__ = ["frame_redshifts", "median_filter"]
+__all__ = ["frame_redshifts", "median_filter", "prepare_frame"]
 
 FloatArray = NDArray[np.floating]
 
@@ -52,3 +52,23 @@ def median_filter(frame: FloatArray, kernel_size: int = 3) -> FloatArray:
     native = frame.astype(frame.dtype.newbyteorder("="), copy=False)
     filtered: FloatArray = scipy.signal.medfilt(native, kernel_size=kernel_size)
     return filtered
+
+
+def prepare_frame(frame: FloatArray, median_kernel: int | None = 3) -> FloatArray:
+    """Prepare one counts frame for fitting: optional median filter.
+
+    Args:
+        frame: 2-D counts frame, padding already replaced.
+        median_kernel: size of the median-filter window, or ``None`` to skip the filter. The
+            2025 code always filtered with 3 (its switch-off flags never worked).
+
+    Returns:
+        A new array in native byte order; the input is never modified.
+    """
+    if median_kernel is not None:
+        return median_filter(frame, median_kernel)
+    frame = np.asarray(frame)
+    if frame.ndim != 2:
+        raise ValueError(f"expected a 2-D frame, got {frame.ndim} dimensions")
+    unfiltered: FloatArray = frame.astype(frame.dtype.newbyteorder("="), copy=True)
+    return unfiltered

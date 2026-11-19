@@ -30,7 +30,7 @@ Project status, code history and known bugs live in the maintainer's notes (outs
 
 ## Stack and conventions
 
-- Python ≥ 3.10 (developed on 3.13), managed with **uv** (`pyproject.toml` + `uv.lock` in git).
+- Python ≥ 3.12 (developed on 3.13), managed with **uv** (`pyproject.toml` + `uv.lock` in git).
   Never `pip`. Version from git tags via hatch-vcs.
 - `src/` layout: package in `src/cmod/`, tests in `tests/`.
 - Configuration: **TOML** for the project (`pyproject.toml`); **YAML** for runs (`configs/`),
@@ -60,7 +60,8 @@ work/<gal>/<filter>/   intermediates (FITS, GALFIT/IMFIT input files), only if r
 
 - `tests/unit/`: fast, no binaries, no heavy data. Run in CI.
 - `tests/oracle/`: compare against the legacy reference runs stored in `data/oracle/`.
-- Markers `galfit`, `imfit`, `oracle`, `slow`: skipped automatically when the resource is missing.
+- Markers `galfit`, `imfit`, `oracle`: skipped automatically when the resource is missing.
+- Marker `slow`: skipped unless `uv run pytest --run-slow` (do it before closing a migration step).
 
 ## Quality routine (before calling anything done)
 

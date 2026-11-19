@@ -9,7 +9,7 @@ description = "Morphological analysis of the CMOD effect (Papaderos et al. 2023)
 readme = "README.md"
 license = { file = "LICENSE.md" }
 authors = [{ name = "Víctor Alonso Rodríguez" }]
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 keywords = ["cmod", "galaxy", "morphology", "sersic", "galfit", "imfit"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -19,6 +19,7 @@ classifiers = [
 dependencies = [
     "astropy>=6.0",
     "numpy>=1.26",
+    "photutils>=3.1",
     "pydantic>=2.6",
     "pyyaml>=6.0",
     "scipy>=1.11",
@@ -49,14 +50,14 @@ packages = ["src/cmod"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py312"
 extend-exclude = ["legacy"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "NPY", "SIM", "PTH", "T20", "RUF"]
+select = ["E", "F", "G", "I", "B", "UP", "NPY", "SIM", "PTH", "T20", "RUF"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.12"
 files = ["src", "tests", "scripts"]
 mypy_path = "scripts"
 exclude = ["^legacy/"]

@@ -14,14 +14,24 @@ ORACLE_DIR = DATA_DIR / "oracle"
 RAW_DIR = DATA_DIR / "raw"
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Add ``--run-slow`` (tests marked ``slow`` are skipped by default)."""
+    parser.addoption(
+        "--run-slow", action="store_true", default=False, help="also run tests marked slow"
+    )
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Skip tests marked ``galfit``/``imfit``/``oracle`` when the resource is missing."""
+    """Skip ``slow`` tests unless ``--run-slow``, and ``galfit``/``imfit``/``oracle`` tests
+    when the resource is missing."""
     missing = {
+        "slow": not config.getoption("--run-slow"),
         "galfit": shutil.which("galfit") is None,
         "imfit": shutil.which("imfit") is None,
         "oracle": not (ORACLE_DIR.is_dir() and RAW_DIR.is_dir()),
     }
     reasons = {
+        "slow": "slow test (run with --run-slow)",
         "galfit": "GALFIT binary not on PATH",
         "imfit": "imfit binary not on PATH",
         "oracle": f"oracle data or raw cubes not found in {DATA_DIR}",
