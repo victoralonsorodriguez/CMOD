@@ -23,5 +23,18 @@ Found during the migration:
   FWHM ≈ 2.5 px and 72 % within r < 3 px. Check where 2.0336/1.8781 come from (units? fit to
   which PSF?).
 - With the same code, the GALFIT and IMFIT paths write slightly different counts FITS for the
-  same frame (M84 F150W z=0 total counts 2675725.24 vs 2675697.54). Find out which step
-  differs before the new package reproduces both.
+  same frame (M84 F150W z=0 total counts 2675725.24 vs 2675697.54). Likely cause, to confirm:
+  `py_analysis.py` removes the padding (every pixel equal to pixel `[0, 0]`) with `NaN` for
+  GALFIT and `0` for IMFIT, so the padding mask and what each fitter sees differ.
+
+Approved for after the migration (each one with its own commit and a deliberate oracle update):
+
+- **Compute counts in float64.** `photometry.surface_brightness_to_counts` keeps the 2025
+  float32 arithmetic only for bit parity; the maintainer is fine with float64. The change
+  moves the counts at the 1e-6 level (and the z=0 isophote PA by up to 3.5°, see
+  `legacy/README.md`), so it must go in after the parity tests are in place.
+
+Before producing the final results:
+
+- Upgrade the dependencies to their latest releases (`uv lock --upgrade`), run the full test
+  suite and regenerate the results with the upgraded environment.
