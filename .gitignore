@@ -25,6 +25,7 @@ __pycache__/
 build/
 dist/
 .venv/
+.venv-*/
 src/cmod/_version.py
 
 # --- Tooling caches ---

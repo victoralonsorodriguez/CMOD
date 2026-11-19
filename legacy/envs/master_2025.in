@@ -1,0 +1,11 @@
+# Third-party imports of legacy/master_2025. No versions were ever recorded, so the
+# environment is reconstructed (see legacy/README.md, "Environment"):
+#   - Python 3.10: the 2024 bytecode caches are cpython-310.
+#   - scipy<1.14: py_initial_condition.py imports scipy.integrate.simps, removed in 1.14.
+#   - everything else: latest release before 2025-03-01 (date of the oracle runs).
+astropy
+matplotlib
+numpy
+pandas
+photutils
+scipy<1.14

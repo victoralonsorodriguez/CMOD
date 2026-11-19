@@ -42,5 +42,32 @@ code folder; it walks `..` for folders named `<GAL>_original_fits/` and writes
 `<GAL>_analysis_V<NN>_<Program>/` next to them. Main flags: `-ap 0|1` (GALFIT/IMFIT), `-am 3`
 (median filter + inout), `-ar N` (first N frames).
 
-The exact Python package versions used in 2025 were never recorded; the harness pins the
-closest available ones and writes them to each run's manifest.
+## Environment
+
+The package versions used in 2025 were never recorded. The environment is reconstructed in
+`envs/master_2025.in` (constraints, with the reason for each) and pinned in
+`envs/master_2025.txt`:
+
+- **Python 3.10**: the 2024 bytecode caches of this code are `cpython-310`.
+- **`scipy<1.14`**: `py_initial_condition.py` imports `scipy.integrate.simps`, removed in
+  scipy 1.14, so the 2025 environment must have had an older scipy.
+- Everything else: the latest release before **2025-03-01**, the date of the oracle runs.
+
+Check (2026-11-19): with this environment, `py_isophote_fitting.isophote_fitting` on the
+oracle's own `m84_..._F150W_z0.00_counts.fits` reproduces the saved `isophote.csv` exactly
+(583 rows, zero difference in sma, intens, ellipticity, pa, x0, y0). The same holds with a
+mid-2024 environment (photutils 1.12.0, numpy 2.0.0), so the result does not depend on the
+photutils version in that range.
+
+Create it (git-ignored, at the repo root):
+
+```bash
+uv venv --python 3.10 .venv-legacy
+uv pip install --python .venv-legacy -r legacy/envs/master_2025.txt
+```
+
+To regenerate the pins:
+
+```bash
+uv pip compile legacy/envs/master_2025.in --python-version 3.10 --exclude-newer 2025-03-01 -o legacy/envs/master_2025.txt
+```
