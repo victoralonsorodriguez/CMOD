@@ -11,6 +11,13 @@ Found during the migration:
   before subtracting 90°. M84 F150W gets an initial PA of 213.8° (2013.8° in the February-2025
   code, before `% 360` was added) instead of ≈ −54°. GALFIT converges anyway, but the
   initial value is meaningless.
+  Conventions: photutils measures the PA counter-clockwise from +x (radians internally,
+  degrees in its tables); GALFIT ("Up=0, Left=90") and IMFIT measure it counter-clockwise
+  from +y, in degrees. So the correct initial value is `pa_photutils_deg - 90`, folded into
+  (−90, 90] for GALFIT and [0, 180) for IMFIT. Check on M84 z=0: photutils mean outer PA
+  35.95° (F150W) and 37.16° (EucVISab) → −54.05° and −52.84°; the fits converge to −53.7° /
+  −54.2° (F150W) and −50.6° (EucVISab), so the `- 90` is right and only the extra
+  radians-to-degrees conversion is wrong.
 - **The fit at z=0 is very sensitive to the PSF.** Same data and same initial file, M84 F150W
   z=0: R_e = 87.9 px (2025-03 Moffat "large" PSF), 87.3 px (2024-11 large PSF, one pixel
   off-centre), 105.2 px (small stacked PSF), and the February-2025 oracle had 80.8 px with an
@@ -33,8 +40,24 @@ Found during the migration:
   `'--inout' not in argv or '--original' not in argv`, which is true unless both flags are
   given. The new package filters by default, as in practice in 2025; `frames.prepare_frame`
   takes `median_kernel=None` to switch it off (to be exposed in the run config).
+- **Weights of the profile fits.** `py_initial_condition.py` passes `sigma = ln(intens_err)`
+  to `curve_fit`; the error of `ln I` is `intens_err / intens`. `ln(err)` is even negative
+  when `err < 1`. Kept in `cmod.initial_conditions` for parity.
+- **IMFIT PA folding.** At z=0 the IMFIT input PA is brought into [0, 180] by adding or
+  subtracting **90°** (should be 180° for an orientation). Only affects the initial value.
+- **Centre off by one pixel.** The brightest pixel is found with 0-based NumPy indices and
+  written as is to the GALFIT/IMFIT inputs, which use 1-based pixel coordinates. M84 F150W:
+  written (176, 158); the centre is only allowed to move ±1 px (GALFIT constraints file,
+  IMFIT limits), and at z=0 both fits end exactly on the limit, y = 159.0 (x = 176.78 GALFIT,
+  176.69 IMFIT). The fitted centre is therefore pinned by the constraint, not by the data.
+- The `-hr` command-line switch of `py_initial_condition.py` (keep every other isophote in the
+  bulge fit) was not used in the 2025 runs and is not migrated.
 
 Approved for after the migration (each one with its own commit and a deliberate oracle update):
+
+- **Fix the centre (0-based → 1-based) and the initial PA conversion** as soon as the
+  GALFIT/IMFIT input writers reproduce the 2025 files: one commit each, with the oracle
+  expectation updated on purpose. The maintainer asked for these first.
 
 - **Compute counts in float64.** `photometry.surface_brightness_to_counts` keeps the 2025
   float32 arithmetic only for bit parity; the maintainer is fine with float64. The change
@@ -52,3 +75,10 @@ Before producing the final results:
 
 - Upgrade the dependencies to their latest releases (`uv lock --upgrade`), run the full test
   suite and regenerate the results with the upgraded environment.
+
+Not migrated yet, must come back:
+
+- **Plots.** The 2025 figures (`py_plot_analysis.py`, `py_plot_general.py`,
+  `py_plot_images.py`, `py_plot_profiles.py`, `py_plot_configration.py` and the plotting
+  parts of `py_isophote_fitting.py` and `py_initial_condition.py`) took a lot of work and have
+  to be reproduced as a separate `cmod plot <run>` that reads the results table.
