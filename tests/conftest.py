@@ -1,0 +1,37 @@
+"""Shared fixtures and automatic skipping of tests that need external resources."""
+
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = Path(os.environ.get("CMOD_DATA_DIR", REPO_ROOT / "data"))
+ORACLE_DIR = DATA_DIR / "oracle"
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Skip tests marked ``galfit``/``imfit``/``oracle`` when the resource is missing."""
+    missing = {
+        "galfit": shutil.which("galfit") is None,
+        "imfit": shutil.which("imfit") is None,
+        "oracle": not ORACLE_DIR.is_dir(),
+    }
+    reasons = {
+        "galfit": "GALFIT binary not on PATH",
+        "imfit": "imfit binary not on PATH",
+        "oracle": f"oracle data not found in {ORACLE_DIR}",
+    }
+    for item in items:
+        for marker, is_missing in missing.items():
+            if is_missing and marker in item.keywords:
+                item.add_marker(pytest.mark.skip(reason=reasons[marker]))
+
+
+@pytest.fixture(scope="session")
+def oracle_dir() -> Path:
+    """Root of the legacy reference runs (git-ignored, local only)."""
+    return ORACLE_DIR
