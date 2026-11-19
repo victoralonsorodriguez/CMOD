@@ -37,6 +37,15 @@ to the input cubes inside `runs/` and records the environment:
 uv run python scripts/reproduce_legacy.py --help
 ```
 
+Compare the result with an oracle, layer by layer (counts cube → frames → isophotes → PSF →
+results; exact by default, `comparison.md`/`.csv` written next to the analysis folder):
+
+```bash
+uv run python scripts/compare_oracle.py \
+    --run runs/<stamp>_<name>/imfit/M84/M84_analysis_V01_Imfit \
+    --oracle data/oracle/master_2025/imfit
+```
+
 Layout expected by the code (built by the harness): run `python py_analysis.py [flags]` from the
 code folder; it walks `..` for folders named `<GAL>_original_fits/` and writes
 `<GAL>_analysis_V<NN>_<Program>/` next to them. Main flags: `-ap 0|1` (GALFIT/IMFIT), `-am 3`
