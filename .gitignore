@@ -9,8 +9,9 @@ runs/*
 *.fit
 *.parquet
 
-# Small test fixtures are the only FITS allowed in git
+# Only FITS allowed in git: tiny test fixtures and the PSF the legacy code needs
 !tests/data/**/*.fits
+!legacy/**/psf_small_stacked_original_flux_norm.fits
 
 # GALFIT / IMFIT leftovers if run by hand in the repo
 fit.log
