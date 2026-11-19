@@ -51,13 +51,54 @@ The package versions used in 2025 were never recorded. The environment is recons
 - **Python 3.10**: the 2024 bytecode caches of this code are `cpython-310`.
 - **`scipy<1.14`**: `py_initial_condition.py` imports `scipy.integrate.simps`, removed in
   scipy 1.14, so the 2025 environment must have had an older scipy.
+- **`numpy<2`**: the 2025 counts FITS are `float32`. `py_mag_counts_convert.py` subtracts an
+  `np.float64` scalar from a `float32` array; NumPy ≥ 2 (NEP 50) promotes the result to
+  `float64`, which changes the counts at the 1e-6 level and the z=0 isophote PA by up to 3.5°.
 - Everything else: the latest release before **2025-03-01**, the date of the oracle runs.
 
-Check (2026-11-19): with this environment, `py_isophote_fitting.isophote_fitting` on the
-oracle's own `m84_..._F150W_z0.00_counts.fits` reproduces the saved `isophote.csv` exactly
-(583 rows, zero difference in sma, intens, ellipticity, pa, x0, y0). The same holds with a
-mid-2024 environment (photutils 1.12.0, numpy 2.0.0), so the result does not depend on the
-photutils version in that range.
+## Oracles in use
+
+The oracles are **regression baselines, not ground truth**: none of the past results is the
+"correct" one, and they will change once the physics is fixed. They only pin down what the
+frozen code does, so that the new package can prove it moves the data the same way before any
+fix is applied.
+
+| Program | Oracle (`data/oracle/master_2025/`) | Origin |
+| --- | --- | --- |
+| IMFIT | `imfit/` | original run of 2025-03-01; reproduced exactly by the harness |
+| GALFIT | `galfit_cc8745f/` | harness run `20261119_133123_legacy_master_full` (frozen code, pinned environment, Moffat "large" PSF); its `manifest.json` records versions and input md5s |
+
+`galfit/` (2025-02-23) is kept as history only; it cannot be regenerated (see below).
+
+The reference PSF of the project is `psf_small_stacked_original_flux_norm.fits`: built by hand
+from individual stars in the original MUSE cubes. There are no other source PSFs; any other
+PSF has to be derived from this one.
+
+## Full run (2026-11-19, M84, F150W + EucVISab, 109 frames)
+
+- IMFIT: identical to the 2025-03-01 oracle in every column of all 218 frames.
+- GALFIT: deterministic (two independent runs give byte-identical CSVs), but different from the
+  2025-02-23 oracle: median |ΔR_e|/R_e 5.3 % (F150W) and 0.4 % (EucVISab), up to 9 %, mostly
+  at z < 2.
+
+## Reproducibility of the 2025 oracles (checked 2026-11-19, M84 F150W, first 6 frames)
+
+| Layer | IMFIT oracle (2025-03-01) | GALFIT oracle (2025-02-23) |
+| --- | --- | --- |
+| counts FITS (cube and per frame) | identical bytes | identical bytes |
+| z=0 `isophote.csv` | identical bytes | identical bytes |
+| PSF (`psf_M84_large_flux_norm.fits`) | identical bytes | not saved in the oracle |
+| z=0 fit input (`.txt` / `.script`) | identical | differs in the initial PA only |
+| fit results (CSV) | **identical** (all columns, 6 frames) | **differ** (R_e 87.92 vs 80.78 px at z=0) |
+
+The GALFIT oracle was produced by an **earlier state of the code** than the one committed in
+`cc8745f`: its initial PA is `2013.795`, which the committed `rad_to_deg_abs` (with `% 360`)
+cannot produce, and its output file names differ (`_counts.script` vs `_counts_Galfit.script`).
+The initial PA is not what changes the fit: GALFIT 3.0.5 run today on the oracle's own input
+file gives the same R_e = 87.92 px as the frozen code. The remaining candidate is the PSF, which
+that run did not keep; none of the PSFs left on disk reproduces it (2025-03 large PSF: 87.92 px;
+small PSF: 105.2 px; 2024-11 large PSF: 87.32 px). That earlier code state is lost, so the
+February GALFIT CSVs cannot be regenerated.
 
 Create it (git-ignored, at the repo root):
 

@@ -2,10 +2,12 @@
 # environment is reconstructed (see legacy/README.md, "Environment"):
 #   - Python 3.10: the 2024 bytecode caches are cpython-310.
 #   - scipy<1.14: py_initial_condition.py imports scipy.integrate.simps, removed in 1.14.
+#   - numpy<2: the 2025 counts FITS are float32. py_mag_counts_convert mixes a float32
+#     array with np.float64 scalars, which NumPy >= 2 (NEP 50) promotes to float64.
 #   - everything else: latest release before 2025-03-01 (date of the oracle runs).
 astropy
 matplotlib
-numpy
+numpy<2
 pandas
 photutils
 scipy<1.14

@@ -15,7 +15,7 @@ kiwisolver==1.4.8
     # via matplotlib
 matplotlib==3.10.1
     # via -r legacy/envs/master_2025.in
-numpy==2.2.3
+numpy==1.26.4
     # via
     #   -r legacy/envs/master_2025.in
     #   astropy
