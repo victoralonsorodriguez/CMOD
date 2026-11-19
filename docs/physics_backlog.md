@@ -23,9 +23,15 @@ Found during the migration:
   FWHM ≈ 2.5 px and 72 % within r < 3 px. Check where 2.0336/1.8781 come from (units? fit to
   which PSF?).
 - With the same code, the GALFIT and IMFIT paths write slightly different counts FITS for the
-  same frame (M84 F150W z=0 total counts 2675725.24 vs 2675697.54). Likely cause, to confirm:
-  `py_analysis.py` removes the padding (every pixel equal to pixel `[0, 0]`) with `NaN` for
-  GALFIT and `0` for IMFIT, so the padding mask and what each fitter sees differ.
+  same frame (M84 F150W z=0 total counts 2675725.24 vs 2675697.54). Cause (confirmed
+  2026-11-19): the padding is set to `NaN` for GALFIT and `0` for IMFIT *before* the 3×3
+  median filter, so the filter mixes the padding into the edge of the galaxy differently.
+  M84 F150W z=0: 335 of 89462 galaxy pixels differ, and 350 `NaN` padding pixels become
+  finite in the GALFIT frame. Decide whether the filter should run before the padding is
+  masked, or ignore the padding.
+- The median filter cannot be switched off: `py_analysis.py` applies it when
+  `'--inout' not in argv or '--original' not in argv`, which is true unless both flags are
+  given. The new package filters always, as in practice in 2025; make it an explicit option.
 
 Approved for after the migration (each one with its own commit and a deliberate oracle update):
 
