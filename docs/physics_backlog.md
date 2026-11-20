@@ -66,8 +66,30 @@ Found during the migration:
   ~1e-6) give R_e = 100.0 px (the upper limit of the profile fit) and n = 2.25. GALFIT and
   IMFIT still converge to the same fit (ΔR_e ≈ 1e-3 px), but the bulge/disk decomposition
   is ill-conditioned (see also `sigma = ln(err)`). Revisit with the initial-geometry item.
-
-Approved for after the migration (each one with its own commit and a deliberate oracle update):
+- **kpc scale with resampling.** `r_e_kpc` uses the constant local kpc/arcsec of each galaxy
+  (`cmod/data/galaxies.yaml`, the 2025 table). When the resize/resampling stage (C) is
+  implemented, the scale must follow the resolution of each frame (maintainer, 2026-11-20).
+- The 2025 plots titled the Johnson U–K filters "SDSS" (`cmod/data/filters.yaml`, system
+  `Johnson`); check whether that title is intended.
+- **Source of the kpc/arcsec scales (found 2026-11-20).** The 2025 table is NED's
+  "Scale (Cosmology Corrected)": redshift in the 3K CMB frame with NED's flat ΛCDM (H0 = 67.8,
+  Ωm = 0.308), as NED gave it in 2024 (within 1–2 % today; NGC788 and NGC3393 ~4 %, their NED
+  redshift changed). It is not the heliocentric z with Wright's CosmoCalc (H0 = 69.6,
+  Ωm = 0.286, used in the October-2025 refactor), which differs by −15 % to +35 % (M84: 0.071
+  vs 0.095, Virgo galaxy with a large peculiar velocity). Decide: keep NED's CMB-frame value,
+  recompute it from `cz_cmb` with one stated cosmology, or use redshift-independent
+  distances (NED "Mean Distance"); and use the same cosmology everywhere (2025 code also has
+  `FlatLambdaCDM(H0=70, Om0=0.3)` in `py_dataframe.py`, computed and overwritten).
+- **Intended kpc scale per frame (maintainer, 2026-11-20).** The galaxy table should give a
+  local redshift (from NED), not a scale; the pipeline computes `kpc_per_arcsec(z)` with one
+  cosmology. The frame at z = 0 uses the galaxy's local z instead (the scale would collapse to
+  0, and nothing is at z = 0); frames at z > 0 use their own z. That was the purpose of the
+  2025 `FlatLambdaCDM(H0=70, Om0=0.3)` code plus the "z=0 factor correction" table
+  (`py_galfit_kpc_correction.py`); 2025 ended up applying the z=0 value to every frame.
+  Default cosmology: H0 = 70, Ωm = 0.3, as in that code; exact values to be decided later.
+  Which redshift is "local" (heliocentric or CMB frame) is still open. The frame z applies
+  only where the frame is resampled to that z (stage C); at native resolution (stages A, B)
+  the pixels still subtend the galaxy's own distance, so the local scale is the right one.
 
 - **Fix the centre (0-based → 1-based)** as soon as the GALFIT/IMFIT input writers
   reproduce the 2025 files, with the oracle expectation updated on purpose. (The initial PA

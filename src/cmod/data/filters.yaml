@@ -1,0 +1,51 @@
+# Photometric filters of the input cubes (reference data, versioned with the code).
+#
+# Source: legacy/master_2025/py_galfit_filter_wavelength.py (2025), wavelengths from the SVO
+# Filter Profile Service (http://svo2.cab.inta-csic.es/theory/fps/).
+#   wavelength: Å, the value used in 2025 (SVO reference wavelength).
+#   label: short name used in the 2025 plots.
+#   system: key of `systems` below.
+
+systems:
+  Euclid: {title: Euclid}
+  JWST: {title: JWST}
+  HST: {title: HST}
+  # The 2025 plots titled the Johnson U-K filters "SDSS"; kept as it was (to be checked).
+  Johnson: {title: SDSS}
+
+filters:
+  EucVISab: {system: Euclid, wavelength: 4970.77, label: IE}
+  EucYab:   {system: Euclid, wavelength: 9381.52, label: YE}
+  EucJab:   {system: Euclid, wavelength: 11522.58, label: JE}
+  EucHab:   {system: Euclid, wavelength: 14971.70, label: HE}
+
+  F070W: {system: JWST, wavelength: 7039.12, label: F070W}
+  F090W: {system: JWST, wavelength: 9021.53, label: F090W}
+  F115W: {system: JWST, wavelength: 11542.61, label: F115W}
+  F140M: {system: JWST, wavelength: 14053.23, label: F140M}
+  F150W: {system: JWST, wavelength: 15007.44, label: F150W}
+  F162M: {system: JWST, wavelength: 16272.47, label: F162M}
+  F182M: {system: JWST, wavelength: 18451.67, label: F182M}
+  F200W: {system: JWST, wavelength: 19886.48, label: F200W}
+  F210M: {system: JWST, wavelength: 20954.51, label: F210M}
+  F277W: {system: JWST, wavelength: 27617.40, label: F277W}
+  F356W: {system: JWST, wavelength: 35683.62, label: F356W}
+  F444W: {system: JWST, wavelength: 44043.15, label: F444W}
+
+  HSTF300W: {system: HST, wavelength: 2984.47, label: F300W}
+  HSTF435W: {system: HST, wavelength: 4323.09, label: F435W}
+  HSTF450W: {system: HST, wavelength: 4556.22, label: F450W}
+  HSTF475W: {system: HST, wavelength: 4775.73, label: F475W}
+  HSTF555W: {system: HST, wavelength: 5355.74, label: F555W}
+  HSTF569W: {system: HST, wavelength: 5644.08, label: F569W}
+  HSTF606W: {system: HST, wavelength: 5887.08, label: F606W}
+  HSTF791W: {system: HST, wavelength: 7875.56, label: F791W}
+  HSTF814W: {system: HST, wavelength: 8039.03, label: F814W}
+
+  Uve: {system: Johnson, wavelength: 3511.89, label: U}
+  Vve: {system: Johnson, wavelength: 5501.40, label: V}
+  Rve: {system: Johnson, wavelength: 6819.05, label: R}
+  Ive: {system: Johnson, wavelength: 8657.44, label: I}
+  Jve: {system: Johnson, wavelength: 12317.30, label: J}
+  Hve: {system: Johnson, wavelength: 16396.38, label: H}
+  Kve: {system: Johnson, wavelength: 21735.85, label: K}
