@@ -1,0 +1,104 @@
+"""Types shared by the fitting backends."""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+__all__ = ["FitError", "FitResult", "SersicModel", "format_number", "run_tool"]
+
+logger = logging.getLogger(__name__)
+
+
+class FitError(RuntimeError):
+    """A fitting program failed (non-zero exit, timeout or missing output)."""
+
+
+@dataclass(frozen=True)
+class SersicModel:
+    """One Sérsic component, in the conventions of GALFIT and IMFIT.
+
+    Attributes:
+        x, y: centre in the pixel coordinates written to the fit input. GALFIT and IMFIT use
+            1-based FITS coordinates; the 2025 code wrote 0-based NumPy indices (see
+            ``docs/physics_backlog.md``), so the caller decides which ones go in.
+        r_e: effective radius in pixels.
+        n: Sérsic index.
+        pa_deg: position angle in degrees, counter-clockwise from +y.
+        magnitude, axis_ratio: total magnitude and b/a (GALFIT parametrisation).
+        i_e, ellipticity: surface brightness at R_e in counts/pixel and 1 - b/a (IMFIT
+            parametrisation).
+
+    Each program reads and writes its own parametrisation; keeping it avoids round-off from
+    converting back and forth between consecutive fits.
+    """
+
+    x: float
+    y: float
+    r_e: float
+    n: float
+    pa_deg: float
+    magnitude: float | None = None
+    axis_ratio: float | None = None
+    i_e: float | None = None
+    ellipticity: float | None = None
+
+
+@dataclass(frozen=True)
+class FitResult:
+    """Best-fit Sérsic model and fit statistics.
+
+    Attributes:
+        model: best-fit parameters.
+        errors: 1-sigma errors by :class:`SersicModel` field name.
+        chi2, chi2_nu: chi-squared and reduced chi-squared.
+        suspect: parameters the program flagged as problematic (GALFIT ``*value*``).
+        flags: program warnings as reported (GALFIT ``FLAGS`` header).
+    """
+
+    model: SersicModel
+    errors: dict[str, float]
+    chi2: float
+    chi2_nu: float
+    suspect: frozenset[str] = frozenset()
+    flags: tuple[str, ...] = field(default_factory=tuple)
+
+
+def format_number(value: float) -> str:
+    """Text of a parameter in a fit input: integers without decimals, floats as ``repr``.
+
+    The programs read the numbers, so the exact text does not matter as long as no precision
+    is lost (``repr`` round-trips every float).
+    """
+    if isinstance(value, int) or (isinstance(value, float) and value.is_integer()):
+        return str(int(value))
+    return repr(float(value))
+
+
+def run_tool(command: Sequence[str], workdir: Path, timeout: float, log_name: str) -> None:
+    """Run a fitting program in ``workdir``, keeping its output in ``workdir/log_name``.
+
+    Raises:
+        FitError: if the program cannot be started, times out or exits with non-zero status.
+    """
+    log_path = workdir / log_name
+    logger.debug("running %s in %s", " ".join(command), workdir)
+    try:
+        with log_path.open("w") as log:
+            completed = subprocess.run(
+                list(command),
+                cwd=workdir,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                check=False,
+            )
+    except FileNotFoundError as exc:
+        raise FitError(f"{command[0]} not found on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise FitError(f"{command[0]} timed out after {timeout} s (log: {log_path})") from exc
+    if completed.returncode != 0:
+        raise FitError(f"{command[0]} exited with status {completed.returncode} (log: {log_path})")

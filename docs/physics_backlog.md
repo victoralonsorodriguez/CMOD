@@ -52,6 +52,12 @@ Found during the migration:
   176.69 IMFIT). The fitted centre is therefore pinned by the constraint, not by the data.
 - The `-hr` command-line switch of `py_initial_condition.py` (keep every other isophote in the
   bulge fit) was not used in the 2025 runs and is not migrated.
+- **GALFIT parameters flagged with `*`** (problems such as hitting a constraint) were set to
+  NaN by the 2025 parser, and that NaN was then written as the next frame's initial value,
+  which breaks the inout chain. `cmod.fitting.galfit.parse_header` keeps the value and lists
+  it in `FitResult.suspect`; decide what the pipeline does with it.
+- The 2025 IMFIT parser could not read negative numbers (`[\d\.]+`); fixed in
+  `cmod.fitting.imfit.parse_bestfit`. Harmless in 2025 (PA limited to [0, 180]).
 
 Approved for after the migration (each one with its own commit and a deliberate oracle update):
 

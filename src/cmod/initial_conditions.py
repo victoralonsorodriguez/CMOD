@@ -17,6 +17,7 @@ The numerics are kept as in 2025, including choices that look wrong; they are li
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -27,6 +28,7 @@ from scipy.optimize import curve_fit
 __all__ = [
     "InitialGuess",
     "ProfileFit",
+    "ProfileFitSettings",
     "fit_profile",
     "initial_guess",
     "photutils_to_fit_pa",
@@ -49,12 +51,52 @@ def sersic_b_n(n: float | FloatArray) -> float | FloatArray:
     return 2 * n - 1 / 3 + 0.009876 / n
 
 
-def _sersic_ln(r: FloatArray, n: float, r_e: float, ln_i_e: float) -> FloatArray:
-    """``ln I(r)`` of a Sérsic profile; :data:`PENALTY` outside 0.6 < n < 6, 1 < R_e < 100."""
-    if 0.6 < n < 6 and 1 < r_e < 100:
-        result: FloatArray = ln_i_e - sersic_b_n(n) * ((r / r_e) ** (1 / n) - 1)
-        return result
-    return np.full_like(r, PENALTY, dtype=float)
+@dataclass(frozen=True)
+class ProfileFitSettings:
+    """Settings of the profile decomposition; the defaults are the 2025 values.
+
+    Attributes:
+        sersic_n_range, sersic_re_range: open intervals ``(low, high)`` allowed for the Sérsic
+            index and effective radius (pixels) of the inner fit. Outside them the model
+            returns :data:`PENALTY`, which keeps ``curve_fit`` inside.
+        sersic_start: initial ``(n, R_e, ln I_e)`` of the Sérsic fit.
+        break_start_fraction: initial break of the broken-line fit, as a fraction of the
+            largest semi-major axis.
+    """
+
+    sersic_n_range: tuple[float, float] = (0.6, 6)
+    sersic_re_range: tuple[float, float] = (1, 100)
+    sersic_start: tuple[float, float, float] = (3, 40, 3)
+    break_start_fraction: float = 1 / 3
+
+    def __post_init__(self) -> None:
+        for name in ("sersic_n_range", "sersic_re_range"):
+            low, high = getattr(self, name)
+            if not low < high:
+                raise ValueError(f"{name} must be (low, high) with low < high, got {(low, high)}")
+        n0, re0, _ = self.sersic_start
+        if not (_inside(n0, self.sersic_n_range) and _inside(re0, self.sersic_re_range)):
+            raise ValueError(f"sersic_start {self.sersic_start} is outside the allowed ranges")
+        if not 0 < self.break_start_fraction < 1:
+            raise ValueError(
+                f"break_start_fraction must be in (0, 1), got {self.break_start_fraction}"
+            )
+
+
+def _inside(value: float, interval: tuple[float, float]) -> bool:
+    return interval[0] < value < interval[1]
+
+
+def _sersic_ln_model(settings: ProfileFitSettings) -> Callable[..., FloatArray]:
+    """``ln I(r)`` of a Sérsic profile, :data:`PENALTY` outside the allowed n and R_e."""
+
+    def sersic_ln(r: FloatArray, n: float, r_e: float, ln_i_e: float) -> FloatArray:
+        if _inside(n, settings.sersic_n_range) and _inside(r_e, settings.sersic_re_range):
+            result: FloatArray = ln_i_e - sersic_b_n(n) * ((r / r_e) ** (1 / n) - 1)
+            return result
+        return np.full_like(r, PENALTY, dtype=float)
+
+    return sersic_ln
 
 
 def _line(x: FloatArray, slope: float, intercept: float) -> FloatArray:
@@ -93,17 +135,24 @@ class ProfileFit:
     sersic_ie: float
 
 
-def fit_profile(sma: FloatArray, intens: FloatArray, intens_err: FloatArray) -> ProfileFit:
+def fit_profile(
+    sma: FloatArray,
+    intens: FloatArray,
+    intens_err: FloatArray,
+    settings: ProfileFitSettings | None = None,
+) -> ProfileFit:
     """Split the profile with a broken line and fit the disk and Sérsic parts.
 
     Args:
         sma: semi-major axis of each isophote (pixels), increasing.
         intens, intens_err: mean intensity and its error (counts).
+        settings: limits and starting values; the 2025 values by default.
 
     Raises:
         ValueError: if the arrays are inconsistent or too short.
         RuntimeError: if a ``curve_fit`` does not converge.
     """
+    settings = settings or ProfileFitSettings()
     sma, intens, intens_err = (np.asarray(a, dtype=float) for a in (sma, intens, intens_err))
     if not sma.shape == intens.shape == intens_err.shape or sma.ndim != 1:
         raise ValueError("sma, intens and intens_err must be 1-D arrays of the same length")
@@ -112,7 +161,7 @@ def fit_profile(sma: FloatArray, intens: FloatArray, intens_err: FloatArray) -> 
     ln_i = np.log(intens)
     sigma = np.log(intens_err)  # as in 2025, see module docstring
 
-    p0_break = [1, 0, -1, 0, max(sma) * (1 / 3)]
+    p0_break = [1, 0, -1, 0, max(sma) * settings.break_start_fraction]
     params_break, _ = curve_fit(_broken_line, sma, ln_i, p0=p0_break, sigma=sigma)
     x_break = params_break[4]
     outer = sma >= x_break
@@ -132,12 +181,11 @@ def fit_profile(sma: FloatArray, intens: FloatArray, intens_err: FloatArray) -> 
         nan_policy="omit",
     )
 
-    p0_sersic = [3, 40, 3]
     (n, r_e, ln_i_e), _ = curve_fit(
-        _sersic_ln,
+        _sersic_ln_model(settings),
         sma[:break_index],
         ln_i[:break_index],
-        p0=p0_sersic,
+        p0=list(settings.sersic_start),
         sigma=sigma[:break_index],
     )
     return ProfileFit(
@@ -193,12 +241,12 @@ def photutils_to_fit_pa(pa_deg: float) -> float:
     return (from_y_axis + 90) % 180 - 90
 
 
-def initial_guess(isophotes: Table) -> InitialGuess:
+def initial_guess(isophotes: Table, settings: ProfileFitSettings | None = None) -> InitialGuess:
     """Initial conditions from an isophote table (``cmod.isophotes.fit_isophotes``).
 
     Uses the columns ``sma``, ``intens``, ``intens_err``, ``ellipticity`` and ``pa``.
     """
-    profile = fit_profile(isophotes["sma"], isophotes["intens"], isophotes["intens_err"])
+    profile = fit_profile(isophotes["sma"], isophotes["intens"], isophotes["intens_err"], settings)
     outer = slice(profile.break_index, None)
     ellipticity = _round(float(np.nanmean(np.asarray(isophotes["ellipticity"][outer]))))
     # Plain mean: fine while the outer PAs do not straddle the 0/180 wrap (see backlog).

@@ -74,10 +74,13 @@ fix is applied.
 
 | Program | Oracle (`data/oracle/master_2025/`) | Origin |
 | --- | --- | --- |
-| IMFIT | `imfit/` | original run of 2025-03-01; reproduced exactly by the harness |
+| IMFIT | `imfit_cc8745f/` | harness run `20261119_133123_legacy_master_full`; same counts, isophotes and results as `imfit/` |
 | GALFIT | `galfit_cc8745f/` | harness run `20261119_133123_legacy_master_full` (frozen code, pinned environment, Moffat "large" PSF); its `manifest.json` records versions and input md5s |
 
 `galfit/` (2025-02-23) is kept as history only; it cannot be regenerated (see below).
+`imfit/` (2025-03-01) is kept too: its results are identical, but its z > 0 configuration
+files use the limits `PA 0,180` and `r_e 0,200` where `cc8745f` writes `1,179` and `1,200`
+(another earlier code state; the limits are not reached, so the fits do not change).
 
 The reference PSF of the project is `psf_small_stacked_original_flux_norm.fits`: built by hand
 from individual stars in the original MUSE cubes. There are no other source PSFs; any other

@@ -1,0 +1,202 @@
+"""IMFIT backend: configuration file, command line, run and best-fit file.
+
+Migrated from ``legacy/master_2025/py_imfit_script.py``, the IMFIT branches of
+``py_analysis.py`` and ``imfit_create_dataframe`` in ``py_dataframe.py``. Only the single
+Sérsic component used in 2025 is supported.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import shutil
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from cmod.fitting.base import FitError, FitResult, SersicModel, format_number, run_tool
+
+__all__ = [
+    "INOUT_LIMITS",
+    "ImfitLimits",
+    "ImfitSetup",
+    "command",
+    "config_text",
+    "inout_start",
+    "parse_bestfit",
+    "run_imfit",
+]
+
+BESTFIT_NAME = "bestfit_parameters_imfit.dat"
+"""File IMFIT writes its best-fit parameters to, in the working directory."""
+
+
+@dataclass(frozen=True)
+class ImfitLimits:
+    """Parameter limits; the defaults are those the 2025 code used at z=0.
+
+    ``centre_offset`` and ``i_e_offset`` are relative to the initial value; the other ranges
+    are absolute.
+    """
+
+    centre_offset: tuple[float, float] = (-1, 1)
+    pa_deg: tuple[float, float] = (0, 180)
+    ellipticity: tuple[float, float] = (0.05, 0.95)
+    n: tuple[float, float] = (0.6, 6)
+    i_e_low: float = 1
+    i_e_offset: float = 50
+    r_e: tuple[float, float] = (0, 200)
+
+
+INOUT_LIMITS = replace(ImfitLimits(), pa_deg=(1, 179), r_e=(1, 200))
+"""Limits the 2025 code (``cc8745f``) used for z > 0."""
+
+
+@dataclass(frozen=True)
+class ImfitSetup:
+    """Run-level settings of IMFIT (everything but the model).
+
+    The 2025 runs used ``gain = 4.76``, ``readnoise = 5.0625`` and ``sky = 100`` for noiseless
+    synthetic cubes (see ``docs/physics_backlog.md``).
+    """
+
+    psf: str
+    gain: float = 4.76
+    readnoise: float = 5.0625
+    sky: float = 100
+
+
+def _range(low: float, high: float) -> str:
+    return f"{format_number(low)},{format_number(high)}"
+
+
+def config_text(galaxy: str, model: SersicModel, limits: ImfitLimits | None = None) -> str:
+    """Content of an IMFIT configuration file with one Sérsic component."""
+    if model.i_e is None or model.ellipticity is None:
+        raise ValueError("IMFIT needs I_e and the ellipticity of the initial model")
+    lim = limits or ImfitLimits()
+    x, y = model.x, model.y
+    i_e_high = round(model.i_e + lim.i_e_offset, 3)
+    return (
+        f"# Configuration file for the galaxy {galaxy}\n"
+        f"X0    {format_number(x)}    "
+        f"{_range(x + lim.centre_offset[0], x + lim.centre_offset[1])}\n"
+        f"Y0    {format_number(y)}    "
+        f"{_range(y + lim.centre_offset[0], y + lim.centre_offset[1])}\n"
+        "FUNCTION Sersic\n"
+        f"PA    {format_number(model.pa_deg)}    {_range(*lim.pa_deg)}\n"
+        f"ell    {format_number(model.ellipticity)}    {_range(*lim.ellipticity)}\n"
+        f"n    {format_number(model.n)}    {_range(*lim.n)}\n"
+        f"I_e    {format_number(model.i_e)}    {_range(lim.i_e_low, i_e_high)}\n"
+        f"r_e    {format_number(model.r_e)}    {_range(*lim.r_e)}\n"
+    )
+
+
+def inout_start(previous: SersicModel) -> SersicModel:
+    """Initial model for frame k+1 from the best fit of frame k, with the 2025 guards.
+
+    The 2025 code nudged values that sat at or below the lower limits: ``I_e <= 1`` gets +20,
+    ``PA <= 1`` becomes 2 and ``r_e <= 1`` becomes 2.
+    """
+    if previous.i_e is None:
+        raise ValueError("the previous IMFIT model has no I_e")
+    return replace(
+        previous,
+        i_e=previous.i_e + 20 if previous.i_e <= 1 else previous.i_e,
+        pa_deg=2 if previous.pa_deg <= 1 else previous.pa_deg,
+        r_e=2 if previous.r_e <= 1 else previous.r_e,
+    )
+
+
+def command(
+    executable: str, image: str, config: str, setup: ImfitSetup, model_out: str, residual_out: str
+) -> list[str]:
+    """IMFIT command line used in 2025 (``--save-model``/``--save-residual`` included)."""
+    return [
+        executable,
+        image,
+        "-c",
+        config,
+        "--gain",
+        format_number(setup.gain),
+        "--readnoise",
+        format_number(setup.readnoise),
+        "--sky",
+        format_number(setup.sky),
+        "--psf",
+        setup.psf,
+        "--save-model",
+        model_out,
+        "--save-residual",
+        residual_out,
+    ]
+
+
+_NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+_STATISTIC = re.compile(rf"^#\s+(Best-fit value|Reduced value):\s+({_NUMBER})")
+_PARAMETER = re.compile(rf"^(\S+)\s+({_NUMBER})\s+# \+/- ({_NUMBER})")
+_FIELDS = {
+    "X0": "x",
+    "Y0": "y",
+    "PA": "pa_deg",
+    "ell": "ellipticity",
+    "n": "n",
+    "I_e": "i_e",
+    "r_e": "r_e",
+}
+"""IMFIT parameter name -> SersicModel field."""
+
+
+def parse_bestfit(text: str) -> FitResult:
+    """Best-fit model from the content of an IMFIT best-fit parameter file.
+
+    Unlike the 2025 parser, negative values are read correctly.
+    """
+    statistics: dict[str, float] = {}
+    values: dict[str, float] = {}
+    errors: dict[str, float] = {}
+    for line in text.splitlines():
+        if match := _STATISTIC.match(line):
+            statistics[match[1]] = float(match[2])
+        elif (match := _PARAMETER.match(line)) and match[1] in _FIELDS:
+            name = _FIELDS[match[1]]
+            values[name], errors[name] = float(match[2]), float(match[3])
+    missing = sorted(set(_FIELDS.values()) - values.keys())
+    if missing or len(statistics) != 2:
+        raise ValueError(f"incomplete IMFIT best-fit file (missing: {missing or 'statistics'})")
+    return FitResult(
+        model=SersicModel(**values),
+        errors=errors,
+        chi2=statistics["Best-fit value"],
+        chi2_nu=statistics["Reduced value"],
+    )
+
+
+def run_imfit(
+    workdir: Path,
+    image: str,
+    config: str,
+    setup: ImfitSetup,
+    model_out: str = "model.fits",
+    residual_out: str = "residual.fits",
+    timeout: float = 600.0,
+    executable: str = "imfit",
+) -> FitResult:
+    """Run IMFIT in ``workdir`` and parse the best-fit file it writes there.
+
+    Raises:
+        FitError: if IMFIT fails, times out or writes no best-fit file.
+    """
+    if shutil.which(executable) is None:
+        raise FitError(f"{executable} not found on PATH")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError(f"timeout must be a positive number of seconds, got {timeout}")
+    run_tool(
+        command(executable, image, config, setup, model_out, residual_out),
+        workdir,
+        timeout,
+        log_name="imfit.stdout",
+    )
+    bestfit = workdir / BESTFIT_NAME
+    if not bestfit.is_file():
+        raise FitError(f"IMFIT wrote no best-fit file (see {workdir / 'imfit.stdout'})")
+    return parse_bestfit(bestfit.read_text())

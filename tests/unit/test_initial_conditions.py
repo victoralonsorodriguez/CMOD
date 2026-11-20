@@ -39,10 +39,49 @@ def test_sersic_b_n_expansion() -> None:
 
 
 def test_sersic_model_penalises_parameters_out_of_range() -> None:
+    model = ic._sersic_ln_model(ic.ProfileFitSettings())
     r = np.array([1.0, 2.0])
-    assert np.all(ic._sersic_ln(r, 7.0, 10.0, 1.0) == ic.PENALTY)
-    assert np.all(ic._sersic_ln(r, 2.0, 150.0, 1.0) == ic.PENALTY)
-    assert ic._sersic_ln(np.array([10.0]), 2.0, 10.0, 1.5)[0] == pytest.approx(1.5)
+    assert np.all(model(r, 7.0, 10.0, 1.0) == ic.PENALTY)
+    assert np.all(model(r, 2.0, 150.0, 1.0) == ic.PENALTY)
+    assert model(np.array([10.0]), 2.0, 10.0, 1.5)[0] == pytest.approx(1.5)
+
+
+def test_default_settings_are_the_2025_values() -> None:
+    settings = ic.ProfileFitSettings()
+    assert settings.sersic_n_range == (0.6, 6)
+    assert settings.sersic_re_range == (1, 100)
+    assert settings.sersic_start == (3, 40, 3)
+    assert settings.break_start_fraction == pytest.approx(1 / 3)
+
+
+def test_custom_ranges_change_the_penalty_region() -> None:
+    model = ic._sersic_ln_model(ic.ProfileFitSettings(sersic_re_range=(1, 300)))
+    assert model(np.array([10.0]), 2.0, 150.0, 1.5)[0] != ic.PENALTY
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"sersic_n_range": (6, 0.6)},
+        {"sersic_re_range": (50, 50)},
+        {"sersic_start": (3, 150, 3)},  # R_e start outside (1, 100)
+        {"break_start_fraction": 1.5},
+    ],
+)
+def test_settings_are_validated(kwargs: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        ic.ProfileFitSettings(**kwargs)  # type: ignore[arg-type]
+
+
+def test_fit_profile_respects_a_tighter_n_range() -> None:
+    sma, intens, err = _profile()
+    fit = ic.fit_profile(
+        sma,
+        intens,
+        err,
+        ic.ProfileFitSettings(sersic_n_range=(0.6, 1.5), sersic_start=(1.0, 40, 3)),
+    )
+    assert 0.6 < fit.sersic_n < 1.5
 
 
 def test_fit_profile_splits_bulge_and_disk() -> None:

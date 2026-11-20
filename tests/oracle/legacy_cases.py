@@ -13,7 +13,7 @@ ZEROPOINT = 25.0
 GALAXY = "M84"
 CUBES = ["m84_VBIN018_SL_zSimJ_F150W", "m84_VBIN018_SL_zSimJ_EucVISab"]
 PROGRAMS = sorted(["galfit", "imfit"])
-ORACLE_FOLDER = {"galfit": "master_2025/galfit_cc8745f", "imfit": "master_2025/imfit"}
+ORACLE_FOLDER = {"galfit": "master_2025/galfit_cc8745f", "imfit": "master_2025/imfit_cc8745f"}
 """Oracle analysis folder (relative to ``data/oracle``) for each program."""
 PADDING_VALUE = {"galfit": np.nan, "imfit": 0.0}
 """Value the 2025 code gives to padding pixels for each program."""
