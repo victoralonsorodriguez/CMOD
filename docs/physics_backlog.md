@@ -58,6 +58,14 @@ Found during the migration:
   it in `FitResult.suspect`; decide what the pipeline does with it.
 - The 2025 IMFIT parser could not read negative numbers (`[\d\.]+`); fixed in
   `cmod.fitting.imfit.parse_bestfit`. Harmless in 2025 (PA limited to [0, 180]).
+- **PSF normalisation in float32.** The Moffat image (sum ≈ 4e9) is normalised with a
+  float32 sum; with NumPy 2 the result even depends on the byte order of the array (two
+  summation paths). Normalise in float64 after the migration.
+- **The z=0 initial conditions are unstable.** For M84 F150W, the 2025 isophotes give an
+  initial Sérsic R_e = 36.7 px, n = 1.23; the photutils 3 isophotes (median differences
+  ~1e-6) give R_e = 100.0 px (the upper limit of the profile fit) and n = 2.25. GALFIT and
+  IMFIT still converge to the same fit (ΔR_e ≈ 1e-3 px), but the bulge/disk decomposition
+  is ill-conditioned (see also `sigma = ln(err)`). Revisit with the initial-geometry item.
 
 Approved for after the migration (each one with its own commit and a deliberate oracle update):
 

@@ -7,8 +7,17 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
-__all__ = ["FitError", "FitResult", "SersicModel", "format_number", "run_tool"]
+import numpy as np
+from astropy.io import fits
+from numpy.typing import NDArray
+
+if TYPE_CHECKING:
+    from cmod.initial_conditions import InitialGuess
+    from cmod.isophotes import CentralPeak
+
+__all__ = ["FitBackend", "FitError", "FitResult", "SersicModel", "format_number", "run_tool"]
 
 logger = logging.getLogger(__name__)
 
@@ -102,3 +111,43 @@ def run_tool(command: Sequence[str], workdir: Path, timeout: float, log_name: st
         raise FitError(f"{command[0]} timed out after {timeout} s (log: {log_path})") from exc
     if completed.returncode != 0:
         raise FitError(f"{command[0]} exited with status {completed.returncode} (log: {log_path})")
+
+
+class FitBackend(Protocol):
+    """What the pipeline needs from a fitting program.
+
+    A backend turns the z=0 initial conditions into its first model, fits one frame in a
+    working directory prepared by the pipeline (which already holds ``psf.fits``) and builds
+    the starting model of the next frame from a best fit (the inout chain).
+    """
+
+    @property
+    def name(self) -> str:
+        """Short name used in results and logs (``"galfit"``, ``"imfit"``)."""
+        ...
+
+    @property
+    def padding_value(self) -> float:
+        """Value given to padding pixels before filtering (NaN for GALFIT, 0 for IMFIT)."""
+        ...
+
+    def first_model(
+        self, guess: InitialGuess, peak: CentralPeak, total_counts: float
+    ) -> SersicModel:
+        """Initial model of the first (z=0) frame."""
+        ...
+
+    def next_model(self, previous: SersicModel) -> SersicModel:
+        """Initial model of frame k+1 from the best fit of frame k."""
+        ...
+
+    def fit(
+        self,
+        frame: NDArray[np.floating],
+        header: fits.Header,
+        start: SersicModel,
+        first: bool,
+        workdir: Path,
+    ) -> FitResult:
+        """Fit one frame in ``workdir``; raise :class:`FitError` if the program fails."""
+        ...

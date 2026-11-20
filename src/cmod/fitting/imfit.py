@@ -13,10 +13,19 @@ import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import numpy as np
+from astropy.io import fits
+from numpy.typing import NDArray
+
 from cmod.fitting.base import FitError, FitResult, SersicModel, format_number, run_tool
+from cmod.initial_conditions import InitialGuess
+from cmod.isophotes import CentralPeak
+
+FloatArray = NDArray[np.floating]
 
 __all__ = [
     "INOUT_LIMITS",
+    "ImfitBackend",
     "ImfitLimits",
     "ImfitSetup",
     "command",
@@ -200,3 +209,65 @@ def run_imfit(
     if not bestfit.is_file():
         raise FitError(f"IMFIT wrote no best-fit file (see {workdir / 'imfit.stdout'})")
     return parse_bestfit(bestfit.read_text())
+
+
+FRAME_NAME = "frame.fits"
+CONFIG_NAME = "fit.imfit"
+PSF_NAME = "psf.fits"
+
+
+@dataclass(frozen=True)
+class ImfitBackend:
+    """IMFIT as a :class:`~cmod.fitting.base.FitBackend` (2025 behaviour by default)."""
+
+    galaxy: str
+    setup: ImfitSetup = ImfitSetup(psf=PSF_NAME)
+    first_limits: ImfitLimits = ImfitLimits()
+    inout_limits: ImfitLimits = INOUT_LIMITS
+    timeout: float = 600.0
+    executable: str = "imfit"
+    name: str = "imfit"
+    padding_value: float = 0.0
+
+    def first_model(
+        self, guess: InitialGuess, peak: CentralPeak, total_counts: float
+    ) -> SersicModel:
+        """z=0 model: brightest pixel (0-based, as in 2025), PA folded into [0, 180).
+
+        As in 2025, an initial ``I_e <= 1`` is replaced by a fifth of the peak value.
+        """
+        i_e = guess.sersic_ie if guess.sersic_ie > 1 else round(peak.value / 5, 3)
+        return SersicModel(
+            x=peak.col,
+            y=peak.row,
+            i_e=i_e,
+            r_e=guess.sersic_re,
+            n=guess.sersic_n,
+            ellipticity=guess.ellipticity,
+            pa_deg=round(guess.pa_deg % 180, 3),
+        )
+
+    def next_model(self, previous: SersicModel) -> SersicModel:
+        """Previous best fit with the 2025 guards (:func:`inout_start`)."""
+        return inout_start(previous)
+
+    def fit(
+        self,
+        frame: FloatArray,
+        header: fits.Header,
+        start: SersicModel,
+        first: bool,
+        workdir: Path,
+    ) -> FitResult:
+        """Write the frame and configuration to ``workdir`` and run IMFIT."""
+        fits.writeto(workdir / FRAME_NAME, frame, header=header)
+        limits = self.first_limits if first else self.inout_limits
+        (workdir / CONFIG_NAME).write_text(config_text(self.galaxy, start, limits))
+        return run_imfit(
+            workdir,
+            FRAME_NAME,
+            CONFIG_NAME,
+            self.setup,
+            timeout=self.timeout,
+            executable=self.executable,
+        )

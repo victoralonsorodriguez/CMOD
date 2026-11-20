@@ -12,11 +12,19 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 from astropy.io import fits
+from numpy.typing import NDArray
 
 from cmod.fitting.base import FitError, FitResult, SersicModel, format_number, run_tool
+from cmod.initial_conditions import InitialGuess
+from cmod.isophotes import CentralPeak
+from cmod.photometry import counts_to_magnitude
+
+FloatArray = NDArray[np.floating]
 
 __all__ = [
+    "GalfitBackend",
     "GalfitConstraints",
     "GalfitSetup",
     "constraints_text",
@@ -177,3 +185,62 @@ def run_galfit(
     if not output.is_file():
         raise FitError(f"GALFIT wrote no output image (see {workdir / 'galfit.stdout'})")
     return parse_header(fits.getheader(output, ext=2))
+
+
+FRAME_NAME = "frame.fits"
+FEEDME_NAME = "fit.feedme"
+CONSTRAINTS_NAME = "constraints.txt"
+OUTPUT_NAME = "galfit_out.fits"
+PSF_NAME = "psf.fits"
+
+
+@dataclass(frozen=True)
+class GalfitBackend:
+    """GALFIT as a :class:`~cmod.fitting.base.FitBackend` (2025 behaviour by default)."""
+
+    zeropoint: float
+    pixel_scale: float
+    constraints: GalfitConstraints = GalfitConstraints()
+    timeout: float = 600.0
+    executable: str = "galfit"
+    name: str = "galfit"
+    padding_value: float = math.nan
+
+    def first_model(
+        self, guess: InitialGuess, peak: CentralPeak, total_counts: float
+    ) -> SersicModel:
+        """z=0 model: brightest pixel (0-based, as in 2025), total magnitude to 2 decimals."""
+        return SersicModel(
+            x=peak.col,
+            y=peak.row,
+            magnitude=round(counts_to_magnitude(total_counts, self.zeropoint), 2),
+            r_e=guess.sersic_re,
+            n=guess.sersic_n,
+            axis_ratio=guess.axis_ratio,
+            pa_deg=guess.pa_deg,
+        )
+
+    def next_model(self, previous: SersicModel) -> SersicModel:
+        """GALFIT starts each frame from the previous best fit, unchanged."""
+        return previous
+
+    def fit(
+        self,
+        frame: FloatArray,
+        header: fits.Header,
+        start: SersicModel,
+        first: bool,
+        workdir: Path,
+    ) -> FitResult:
+        """Write the frame, constraints and input file to ``workdir`` and run GALFIT."""
+        fits.writeto(workdir / FRAME_NAME, frame, header=header)
+        (workdir / CONSTRAINTS_NAME).write_text(constraints_text(self.constraints))
+        setup = GalfitSetup(
+            shape=(int(frame.shape[0]), int(frame.shape[1])),
+            zeropoint=self.zeropoint,
+            pixel_scale=self.pixel_scale,
+            psf=PSF_NAME,
+            constraints=CONSTRAINTS_NAME,
+        )
+        (workdir / FEEDME_NAME).write_text(feedme_text(FRAME_NAME, OUTPUT_NAME, setup, start))
+        return run_galfit(workdir, FEEDME_NAME, OUTPUT_NAME, self.timeout, self.executable)

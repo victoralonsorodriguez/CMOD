@@ -38,3 +38,11 @@ def raw_cube(raw_dir: Path, cube: str) -> np.ndarray:
 def z_step(raw_dir: Path, cube: str) -> float:
     """Redshift step of the input cube (``CDELT3``)."""
     return float(fits.getheader(raw_dir / "muse" / GALAXY / f"{cube}.fits")["CDELT3"])
+
+
+def raw_cube_path(raw_dir: Path, cube: str) -> Path:
+    """Path of an input cube; skips the test if it is missing."""
+    path = raw_dir / "muse" / GALAXY / f"{cube}.fits"
+    if not path.is_file():
+        pytest.skip(f"raw cube missing: {path}")
+    return path

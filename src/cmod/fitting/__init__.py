@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from cmod.fitting.base import FitError, FitResult, SersicModel
+from cmod.fitting.base import FitBackend, FitError, FitResult, SersicModel
 
-__all__ = ["FitError", "FitResult", "SersicModel"]
+__all__ = ["FitBackend", "FitError", "FitResult", "SersicModel"]

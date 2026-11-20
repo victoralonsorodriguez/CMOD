@@ -1,0 +1,190 @@
+"""Stage A of CMOD for one cube: chromatic effect only, native resolution.
+
+Chains the migrated layers for one input cube (one galaxy, one filter):
+
+1. surface brightness -> counts, padding replaced by the backend's value;
+2. frames split by redshift and prepared (median filter);
+3. z=0 frame: centre, isophotes and initial conditions;
+4. inout chain: every frame is fitted starting from the previous best fit.
+
+Frames within a cube are sequential (inout); different cubes are independent and can run in
+parallel. Each fit runs in a directory of its own. A failed fit is recorded with its error
+and the chain continues from the last successful fit, as in 2025.
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+from astropy.io import fits
+from numpy.typing import NDArray
+
+from cmod import frames, photometry
+from cmod.fitting import FitBackend, FitError, FitResult, SersicModel
+from cmod.initial_conditions import InitialGuess, ProfileFitSettings, initial_guess
+from cmod.isophotes import CentralPeak, EllipseFitSettings, central_peak, fit_isophotes
+from cmod.psf import MoffatPsf, build_moffat_psf, load_psf
+
+__all__ = ["CubeError", "CubeResult", "CubeSettings", "FrameFit", "run_cube"]
+
+logger = logging.getLogger(__name__)
+
+FloatArray = NDArray[np.floating]
+
+PSF_NAME = "psf.fits"
+"""Name of the PSF inside every fit directory (the backends expect it)."""
+
+STAGE = "A"
+
+
+class CubeError(RuntimeError):
+    """The cube could not be processed (unreadable input or no initial conditions)."""
+
+
+@dataclass(frozen=True)
+class CubeSettings:
+    """Settings of a stage-A run of one cube; the defaults reproduce the 2025 runs.
+
+    Attributes:
+        pixel_scale: arcsec/pixel of the input cube.
+        zeropoint: photometric zero point (mag).
+        median_kernel: median-filter window, or ``None`` for no filter.
+        crop_factor: central region searched for the brightest pixel (``n // crop_factor``).
+        ellipse: isophote fit settings.
+        profile: initial-conditions settings.
+        psf: Moffat PSF to render, or the path of a PSF image.
+        max_frames: fit only the first frames (``None``: all of them).
+        keep_workdirs: keep the per-fit directories of successful fits too.
+    """
+
+    pixel_scale: float = 0.2
+    zeropoint: float = 25.0
+    median_kernel: int | None = 3
+    crop_factor: int = 10
+    ellipse: EllipseFitSettings = field(default_factory=EllipseFitSettings)
+    profile: ProfileFitSettings = field(default_factory=ProfileFitSettings)
+    psf: MoffatPsf | Path = field(default_factory=MoffatPsf)
+    max_frames: int | None = None
+    keep_workdirs: bool = False
+
+    def __post_init__(self) -> None:
+        if self.max_frames is not None and self.max_frames < 1:
+            raise ValueError(f"max_frames must be positive or None, got {self.max_frames}")
+
+
+@dataclass(frozen=True)
+class FrameFit:
+    """Outcome of the fit of one frame."""
+
+    z: float
+    status: Literal["ok", "failed"]
+    start: SersicModel
+    result: FitResult | None
+    error: str | None
+    seconds: float
+
+
+@dataclass(frozen=True)
+class CubeResult:
+    """Everything the stage-A run of one cube produced."""
+
+    cube: Path
+    backend: str
+    stage: str
+    peak: CentralPeak
+    guess: InitialGuess
+    fits: list[FrameFit]
+
+
+def _read_cube(path: Path) -> tuple[FloatArray, fits.Header]:
+    if not path.is_file():
+        raise CubeError(f"input cube not found: {path}")
+    with fits.open(path) as hdul:
+        data = np.asarray(hdul[0].data)
+        header = hdul[0].header.copy()
+    if data.ndim != 3:
+        raise CubeError(f"{path} is not a cube (shape {data.shape})")
+    if "CDELT3" not in header:
+        raise CubeError(f"{path} has no CDELT3 (redshift step)")
+    return data, header
+
+
+def _write_psf(settings: CubeSettings, image_shape: tuple[int, int], workdir: Path) -> Path:
+    """Write the PSF for this cube to ``workdir/psf.fits``."""
+    target = workdir / PSF_NAME
+    if isinstance(settings.psf, Path):
+        fits.writeto(target, load_psf(settings.psf))
+        return target
+    psf_dir = workdir / "psf"
+    psf_dir.mkdir()
+    data, header = build_moffat_psf(
+        image_shape, settings.psf, settings.zeropoint, settings.pixel_scale, psf_dir
+    )
+    fits.writeto(target, data, header=header)
+    return target
+
+
+def run_cube(
+    cube_path: Path, backend: FitBackend, settings: CubeSettings, workdir: Path
+) -> CubeResult:
+    """Run stage A on one cube with one backend.
+
+    Args:
+        cube_path: input cube in mag/arcsec^2 (one frame per redshift).
+        backend: fitting program.
+        settings: run settings.
+        workdir: empty or new directory for the PSF and the per-fit directories.
+
+    Raises:
+        CubeError: if the cube cannot be read or the z=0 initial conditions fail.
+    """
+    mu, header = _read_cube(cube_path)
+    workdir.mkdir(parents=True, exist_ok=True)
+    if any(workdir.iterdir()):
+        raise CubeError(f"work directory is not empty: {workdir}")
+
+    counts = photometry.surface_brightness_to_counts(mu, settings.pixel_scale, settings.zeropoint)
+    counts = photometry.remove_padding(counts, backend.padding_value)
+    redshifts = frames.frame_redshifts(counts.shape[0], float(header["CDELT3"]))
+    if settings.max_frames is not None:
+        redshifts = redshifts[: settings.max_frames]
+    psf_path = _write_psf(settings, (counts.shape[1], counts.shape[2]), workdir)
+
+    first = frames.prepare_frame(counts[0], settings.median_kernel)
+    try:
+        peak = central_peak(first, settings.crop_factor)
+        guess = initial_guess(fit_isophotes(first, peak, settings.ellipse), settings.profile)
+    except Exception as exc:  # isophotes and curve_fit raise several error types
+        raise CubeError(f"no initial conditions for {cube_path.name}: {exc}") from exc
+    start = backend.first_model(guess, peak, float(np.nansum(first)))
+    logger.info("%s %s: z=0 start %s", cube_path.name, backend.name, start)
+
+    results: list[FrameFit] = []
+    for index, z in enumerate(redshifts):
+        frame = first if index == 0 else frames.prepare_frame(counts[index], settings.median_kernel)
+        fit_dir = workdir / f"z{z:.2f}"
+        fit_dir.mkdir()
+        shutil.copy(psf_path, fit_dir / PSF_NAME)
+        t0 = time.perf_counter()
+        try:
+            result = backend.fit(frame, header, start, first=index == 0, workdir=fit_dir)
+        except FitError as exc:
+            seconds = time.perf_counter() - t0
+            logger.warning("%s z=%.2f: %s fit failed: %s", cube_path.name, z, backend.name, exc)
+            results.append(FrameFit(z, "failed", start, None, str(exc), seconds))
+            continue  # keep the last start, as the 2025 code did
+        seconds = time.perf_counter() - t0
+        results.append(FrameFit(z, "ok", start, result, None, seconds))
+        logger.debug(
+            "%s z=%.2f: R_e = %.3f px (%.1f s)", cube_path.name, z, result.model.r_e, seconds
+        )
+        start = backend.next_model(result.model)
+        if not settings.keep_workdirs:
+            shutil.rmtree(fit_dir)
+    return CubeResult(cube_path, backend.name, STAGE, peak, guess, results)
