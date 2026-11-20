@@ -27,6 +27,9 @@ dependencies = [
     "scipy>=1.11",
 ]
 
+[project.scripts]
+cmod = "cmod.cli:main"
+
 [project.urls]
 repository = "https://github.com/victoralonsorodriguez/CMOD"
 issues = "https://github.com/victoralonsorodriguez/CMOD/issues"

@@ -46,15 +46,24 @@ Project status, code history and known bugs live in the maintainer's notes (outs
 
 ## Outputs
 
-Each run writes to `runs/<date>_<name>/`:
+`cmod run [CONFIG.yaml ...] [options]` (see `cmod run --help`; settings: defaults, then the
+YAML files, then `--set KEY=VALUE` and the shortcut options). Each run writes to
+`runs/<YYYYmmdd_HHMMSS>_<name>/`:
 
 ```
-manifest.json          commit, Python/package/GALFIT/IMFIT versions, input md5s
-config.yaml            resolved configuration (after applying defaults)
-results.parquet        one table: galaxy, filter, z, program, stage, version + parameters
-cmod.log
-work/<gal>/<filter>/   intermediates (FITS, GALFIT/IMFIT input files), only if requested
+manifest.json            commit, Python/package/GALFIT/IMFIT versions, inputs (size, date,
+                         md5), outcome of every cube; rewritten as the run progresses
+config.yaml              resolved configuration (after applying defaults)
+cmod.log                 full log (DEBUG), worker processes included
+checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon as it ends;
+                         removed once results/ is written, kept if the run is interrupted
+results/<gal>.parquet    one table per galaxy: every filter, program, stage and z (+ .csv)
+work/<gal>/<filter>/<program>/   PSF and fit directories of failed fits (all with
+                         keep_workdirs)
 ```
+
+`configs/defaults.yaml` is generated (`cmod config --defaults`); run files in `configs/runs/`
+list only what changes.
 
 ## Tests
 

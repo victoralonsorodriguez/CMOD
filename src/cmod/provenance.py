@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
+import platform
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from importlib import metadata
 from pathlib import Path
 
 import cmod
 
-__all__ = ["file_info", "git_state", "provenance"]
+__all__ = [
+    "PACKAGES",
+    "environment",
+    "file_info",
+    "git_state",
+    "md5sum",
+    "provenance",
+    "tool_version",
+]
+
+PACKAGES = ("numpy", "scipy", "astropy", "photutils", "pandas", "pyarrow", "pydantic", "pyyaml")
+"""Packages whose versions are recorded in a run manifest."""
 
 
 def git_state(path: Path | None = None) -> tuple[str | None, bool | None]:
@@ -57,4 +71,45 @@ def provenance(inputs: Sequence[Path]) -> dict[str, object]:
         "git_dirty": dirty,
         "created_utc": datetime.now(tz=UTC).isoformat(timespec="seconds"),
         "inputs": [file_info(p) for p in sorted(inputs)],
+    }
+
+
+def md5sum(path: Path, chunk_size: int = 1 << 20) -> str:
+    """MD5 of a file, read in chunks."""
+    digest = hashlib.md5()
+    with path.open("rb") as stream:
+        while chunk := stream.read(chunk_size):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def tool_version(command: Sequence[str]) -> str | None:
+    """First output line of a program's version or help command; ``None`` if it cannot run."""
+    try:
+        completed = subprocess.run(
+            list(command), capture_output=True, text=True, timeout=30, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = (completed.stdout + completed.stderr).splitlines()
+    return next((line.strip() for line in lines if line.strip()), None)
+
+
+def environment(executables: Mapping[str, Sequence[str]]) -> dict[str, object]:
+    """Python, platform, package and fitting-program versions.
+
+    Args:
+        executables: program name -> command that prints its version (first line kept).
+    """
+    packages: dict[str, str | None] = {}
+    for name in PACKAGES:
+        try:
+            packages[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            packages[name] = None
+    return {
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "packages": packages,
+        "programs": {name: tool_version(cmd) for name, cmd in executables.items()},
     }
