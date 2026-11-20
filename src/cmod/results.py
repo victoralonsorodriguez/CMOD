@@ -13,8 +13,8 @@ Migrated from ``galfit_create_dataframe``/``imfit_create_dataframe`` in
 - failed fits are rows with ``status = "failed"`` and their error message;
 - each file carries its provenance (code version, commit, input sizes and dates).
 
-The kpc scale is the constant local scale of the galaxy, as in 2025 (``catalogs``); it must
-follow the frame resolution once resampling (stage C) exists (``docs/physics_backlog.md``).
+The kpc scale is an input of each row; :mod:`cmod.cosmology` says which redshift it comes
+from (the galaxy's local one at native resolution, as in stage A).
 """
 
 from __future__ import annotations

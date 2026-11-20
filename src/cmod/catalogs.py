@@ -13,6 +13,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, model_validator
 
+from cmod.cosmology import RedshiftFrame, velocity_to_redshift
+
 __all__ = [
     "FilterInfo",
     "GalaxyInfo",
@@ -54,15 +56,28 @@ class ManualInitial(_Strict):
 
 
 class GalaxyInfo(_Strict):
-    """A galaxy of the sample (NED data from the bachelor thesis, and the 2025 kpc scale)."""
+    """A galaxy of the sample (NED data from the bachelor thesis, CMB velocity from NED)."""
 
-    redshift: PositiveFloat
+    z_helio: PositiveFloat = Field(description="heliocentric redshift (NED)")
     morphology: str
     ra_deg: float = Field(ge=0, lt=360)
     dec_deg: float = Field(ge=-90, le=90)
     cz_cmb: PositiveFloat = Field(description="velocity in the 3K CMB frame (km/s, NED)")
-    kpc_per_arcsec: PositiveFloat = Field(description="2025 local scale (kpc/arcsec)")
     manual_initial: ManualInitial
+
+    @property
+    def z_cmb(self) -> float:
+        """Redshift in the 3K CMB frame (``cz_cmb / c``)."""
+        return velocity_to_redshift(self.cz_cmb)
+
+    def local_redshift(self, frame: RedshiftFrame) -> float:
+        """The galaxy's own redshift in the given reference frame."""
+        match frame:
+            case "heliocentric":
+                return self.z_helio
+            case "cmb":
+                return self.z_cmb
+        raise ValueError(f"unknown redshift frame {frame!r}")
 
 
 class _FilterCatalog(_Strict):

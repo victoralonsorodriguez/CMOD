@@ -2,35 +2,34 @@
 #
 # From the bachelor-thesis table "tab: galaxias" (Documentos/Memoria/TFG_memoria.tex), data
 # from NED:
-#   redshift: z of the galaxy.
+#   z_helio: heliocentric redshift of the galaxy (as observed).
 #   morphology: Hubble-de Vaucouleurs type (NGC6958: Yerkes cD).
 #   ra_deg, dec_deg: coordinates (degrees).
-#
-# kpc_per_arcsec: the 2025 table ("z=0 kpc/'' factor correction",
-#   legacy/master_2025/py_galfit_kpc_correction.py), used for every frame of a cube. It is
-#   NED's "Scale (Cosmology Corrected)": redshift in the 3K CMB frame and NED's default
-#   cosmology (flat, H0 = 67.8, Ωm = 0.308), as NED gave it in 2024 (checked 2026-11-20 with
-#   cz_cmb: within 1-2 %; NGC788 and NGC3393 differ by ~4 % because NED changed their
-#   fiducial redshift since). It is NOT the heliocentric `redshift` with Wright's CosmoCalc.
 # cz_cmb: velocity in the 3K CMB frame (km/s), NED, read on 2026-11-20.
+#
+# No kpc scales here: cmod.cosmology computes them from the local redshift (heliocentric or
+# CMB frame, chosen in the configuration). The 2025 scales (NED "Scale (Cosmology Corrected)",
+# legacy/master_2025/py_galfit_kpc_correction.py) are reproduced by the CMB-frame redshift
+# with NED's cosmology (tests/oracle/test_cosmology_oracle.py).
+#
 # manual_initial: initial GALFIT parameters set by hand per galaxy (bachelor thesis,
 #   legacy/master_2025/py_galfit_initial_params.py; r_e in pixels, pa_deg from +y). The 2025
 #   runs took the initial conditions from the isophotes and only wrote these values to
 #   txt_<galaxy>_initial_params.txt.
 
 galaxies:
-  ESO498G05: {redshift: 0.008092, morphology: "SAB(s)bc pec", ra_deg: 141.17, dec_deg: -25.09, cz_cmb: 2743, kpc_per_arcsec: 0.192, manual_initial: {r_e: 73, n: 4.0, axis_ratio: 0.85, pa_deg: -23}}
-  IC719:     {redshift: 0.006114, morphology: "S0?", ra_deg: 175.08, dec_deg: 9.01, cz_cmb: 2187, kpc_per_arcsec: 0.154, manual_initial: {r_e: 43, n: 1.7, axis_ratio: 0.26, pa_deg: 52}}
-  IC2051:    {redshift: 0.005847, morphology: "SB(r)bc?", ra_deg: 58.00, dec_deg: -83.83, cz_cmb: 1784, kpc_per_arcsec: 0.125, manual_initial: {r_e: 63, n: 5.0, axis_ratio: 0.65, pa_deg: 65}}
-  M84:       {redshift: 0.003392, morphology: "E1", ra_deg: 186.27, dec_deg: 12.87, cz_cmb: 1348, kpc_per_arcsec: 0.095, manual_initial: {r_e: 60, n: 3.0, axis_ratio: 0.81, pa_deg: -52}}
-  NGC0289:   {redshift: 0.005434, morphology: "SB(rs)bc", ra_deg: 13.18, dec_deg: -31.21, cz_cmb: 1367, kpc_per_arcsec: 0.096, manual_initial: {r_e: 76, n: 3.0, axis_ratio: 0.60, pa_deg: -60}}
-  NGC307:    {redshift: 0.013026, morphology: "S0^0?", ra_deg: 14.14, dec_deg: -1.77, cz_cmb: 3576, kpc_per_arcsec: 0.250, manual_initial: {r_e: 30, n: 2.7, axis_ratio: 0.51, pa_deg: 80}}
-  NGC788:    {redshift: 0.013603, morphology: "SA0/a?(s)", ra_deg: 30.28, dec_deg: -6.82, cz_cmb: 3938, kpc_per_arcsec: 0.266, manual_initial: {r_e: 55, n: 2.0, axis_ratio: 0.52, pa_deg: -75}}
-  NGC1309:   {redshift: 0.007125, morphology: "SA(s)bc?", ra_deg: 50.53, dec_deg: -15.40, cz_cmb: 1984, kpc_per_arcsec: 0.140, manual_initial: {r_e: 67, n: 3.5, axis_ratio: 0.89, pa_deg: 3}}
-  NGC1440:   {redshift: 0.005327, morphology: "(R')SB0^0?(rs)", ra_deg: 56.26, dec_deg: -18.27, cz_cmb: 1482, kpc_per_arcsec: 0.105, manual_initial: {r_e: 47, n: 4.0, axis_ratio: 0.8, pa_deg: 45}}
-  NGC1553:   {redshift: 0.003602, morphology: "SA0^0(r)", ra_deg: 64.04, dec_deg: -55.78, cz_cmb: 1067, kpc_per_arcsec: 0.075, manual_initial: {r_e: 75, n: 4.5, axis_ratio: 0.66, pa_deg: -26}}
-  NGC3393:   {redshift: 0.012509, morphology: "(R')SB(rs)a?", ra_deg: 162.10, dec_deg: -25.16, cz_cmb: 4184, kpc_per_arcsec: 0.285, manual_initial: {r_e: 75, n: 4.2, axis_ratio: 0.66, pa_deg: -26}}
-  NGC3783:   {redshift: 0.009730, morphology: "(R')SB(r)ab", ra_deg: 174.76, dec_deg: -37.74, cz_cmb: 3234, kpc_per_arcsec: 0.226, manual_initial: {r_e: 67, n: 4.0, axis_ratio: 0.8, pa_deg: -25}}
-  NGC4418:   {redshift: 0.007085, morphology: "(R')SAB(s)a", ra_deg: 186.73, dec_deg: -0.88, cz_cmb: 2473, kpc_per_arcsec: 0.174, manual_initial: {r_e: 50, n: 3.8, axis_ratio: 0.60, pa_deg: 58}}
-  NGC5806:   {redshift: 0.004493, morphology: "SAB(s)b", ra_deg: 225.00, dec_deg: 1.89, cz_cmb: 1546, kpc_per_arcsec: 0.110, manual_initial: {r_e: 66, n: 5.0, axis_ratio: 0.56, pa_deg: -10}}
-  NGC6958:   {redshift: 0.009050, morphology: "cD", ra_deg: 312.18, dec_deg: -38.00, cz_cmb: 2506, kpc_per_arcsec: 0.176, manual_initial: {r_e: 66, n: 3.9, axis_ratio: 0.56, pa_deg: -10}}
+  ESO498G05: {z_helio: 0.008092, morphology: "SAB(s)bc pec", ra_deg: 141.17, dec_deg: -25.09, cz_cmb: 2743, manual_initial: {r_e: 73, n: 4.0, axis_ratio: 0.85, pa_deg: -23}}
+  IC719:     {z_helio: 0.006114, morphology: "S0?", ra_deg: 175.08, dec_deg: 9.01, cz_cmb: 2187, manual_initial: {r_e: 43, n: 1.7, axis_ratio: 0.26, pa_deg: 52}}
+  IC2051:    {z_helio: 0.005847, morphology: "SB(r)bc?", ra_deg: 58.00, dec_deg: -83.83, cz_cmb: 1784, manual_initial: {r_e: 63, n: 5.0, axis_ratio: 0.65, pa_deg: 65}}
+  M84:       {z_helio: 0.003392, morphology: "E1", ra_deg: 186.27, dec_deg: 12.87, cz_cmb: 1348, manual_initial: {r_e: 60, n: 3.0, axis_ratio: 0.81, pa_deg: -52}}
+  NGC0289:   {z_helio: 0.005434, morphology: "SB(rs)bc", ra_deg: 13.18, dec_deg: -31.21, cz_cmb: 1367, manual_initial: {r_e: 76, n: 3.0, axis_ratio: 0.60, pa_deg: -60}}
+  NGC307:    {z_helio: 0.013026, morphology: "S0^0?", ra_deg: 14.14, dec_deg: -1.77, cz_cmb: 3576, manual_initial: {r_e: 30, n: 2.7, axis_ratio: 0.51, pa_deg: 80}}
+  NGC788:    {z_helio: 0.013603, morphology: "SA0/a?(s)", ra_deg: 30.28, dec_deg: -6.82, cz_cmb: 3938, manual_initial: {r_e: 55, n: 2.0, axis_ratio: 0.52, pa_deg: -75}}
+  NGC1309:   {z_helio: 0.007125, morphology: "SA(s)bc?", ra_deg: 50.53, dec_deg: -15.40, cz_cmb: 1984, manual_initial: {r_e: 67, n: 3.5, axis_ratio: 0.89, pa_deg: 3}}
+  NGC1440:   {z_helio: 0.005327, morphology: "(R')SB0^0?(rs)", ra_deg: 56.26, dec_deg: -18.27, cz_cmb: 1482, manual_initial: {r_e: 47, n: 4.0, axis_ratio: 0.8, pa_deg: 45}}
+  NGC1553:   {z_helio: 0.003602, morphology: "SA0^0(r)", ra_deg: 64.04, dec_deg: -55.78, cz_cmb: 1067, manual_initial: {r_e: 75, n: 4.5, axis_ratio: 0.66, pa_deg: -26}}
+  NGC3393:   {z_helio: 0.012509, morphology: "(R')SB(rs)a?", ra_deg: 162.10, dec_deg: -25.16, cz_cmb: 4184, manual_initial: {r_e: 75, n: 4.2, axis_ratio: 0.66, pa_deg: -26}}
+  NGC3783:   {z_helio: 0.009730, morphology: "(R')SB(r)ab", ra_deg: 174.76, dec_deg: -37.74, cz_cmb: 3234, manual_initial: {r_e: 67, n: 4.0, axis_ratio: 0.8, pa_deg: -25}}
+  NGC4418:   {z_helio: 0.007085, morphology: "(R')SAB(s)a", ra_deg: 186.73, dec_deg: -0.88, cz_cmb: 2473, manual_initial: {r_e: 50, n: 3.8, axis_ratio: 0.60, pa_deg: 58}}
+  NGC5806:   {z_helio: 0.004493, morphology: "SAB(s)b", ra_deg: 225.00, dec_deg: 1.89, cz_cmb: 1546, manual_initial: {r_e: 66, n: 5.0, axis_ratio: 0.56, pa_deg: -10}}
+  NGC6958:   {z_helio: 0.009050, morphology: "cD", ra_deg: 312.18, dec_deg: -38.00, cz_cmb: 2506, manual_initial: {r_e: 66, n: 3.9, axis_ratio: 0.56, pa_deg: -10}}

@@ -76,10 +76,10 @@ Found during the migration:
   Ωm = 0.308), as NED gave it in 2024 (within 1–2 % today; NGC788 and NGC3393 ~4 %, their NED
   redshift changed). It is not the heliocentric z with Wright's CosmoCalc (H0 = 69.6,
   Ωm = 0.286, used in the October-2025 refactor), which differs by −15 % to +35 % (M84: 0.071
-  vs 0.095, Virgo galaxy with a large peculiar velocity). Decide: keep NED's CMB-frame value,
-  recompute it from `cz_cmb` with one stated cosmology, or use redshift-independent
-  distances (NED "Mean Distance"); and use the same cosmology everywhere (2025 code also has
-  `FlatLambdaCDM(H0=70, Om0=0.3)` in `py_dataframe.py`, computed and overwritten).
+  vs 0.095, Virgo galaxy with a large peculiar velocity). The October-2025 refactor also
+  hard-coded 0.12 kpc/arcsec in `arcsec_to_kpc` and mixed redshifts and scales in
+  `zlocal_correction`. Decided: compute the scale from the redshift (next entry). Possible
+  later: redshift-independent distances (NED "Mean Distance") for the nearest galaxies.
 - **Intended kpc scale per frame (maintainer, 2026-11-20).** The galaxy table should give a
   local redshift (from NED), not a scale; the pipeline computes `kpc_per_arcsec(z)` with one
   cosmology. The frame at z = 0 uses the galaxy's local z instead (the scale would collapse to
@@ -87,7 +87,10 @@ Found during the migration:
   2025 `FlatLambdaCDM(H0=70, Om0=0.3)` code plus the "z=0 factor correction" table
   (`py_galfit_kpc_correction.py`); 2025 ended up applying the z=0 value to every frame.
   Default cosmology: H0 = 70, Ωm = 0.3, as in that code; exact values to be decided later.
-  Which redshift is "local" (heliocentric or CMB frame) is still open. The frame z applies
+  Which redshift is "local" (heliocentric or CMB frame) is a configuration choice, to be
+  decided with the tutors (M84: 0.070 vs 0.093 kpc/arcsec with the default cosmology).
+  Implemented in `cmod.cosmology` (`kpc_per_arcsec`, `scale_redshift`); the catalogue keeps
+  `z_helio` and `cz_cmb`, no scales. The frame z applies
   only where the frame is resampled to that z (stage C); at native resolution (stages A, B)
   the pixels still subtend the galaxy's own distance, so the local scale is the right one.
 

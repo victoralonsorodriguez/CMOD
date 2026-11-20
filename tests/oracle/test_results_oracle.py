@@ -14,7 +14,6 @@ from astropy.io import fits
 from astropy.table import Table
 from legacy_cases import CUBES, GALAXY, PIXEL_SCALE, oracle_folder
 
-from cmod import catalogs
 from cmod.fitting import FitResult, SersicModel, galfit, imfit
 from cmod.pipeline import FrameFit
 from cmod.results import frame_row
@@ -34,7 +33,6 @@ COLUMN_MAP = {
     "r_e_err": ("Eff_rad_err", "Eff_rad_err", 0),
     "r_e_arcsec": ("Eff_rad_arcsec", "Eff_rad_arcsec", ROUNDED),
     "r_e_arcsec_err": ("Eff_rad_arcsec_err", "Eff_rad_arcsec_err", ROUNDED),
-    "kpc_per_arcsec": ("kpc_per_arcsec", "kpc_per_arcsec", 0),
     "r_e_kpc": ("Eff_rad_kpc", "Eff_rad_kpc", ROUNDED),
     "r_e_kpc_err": ("Eff_rad_kpc_err", "Eff_rad_kpc_err", ROUNDED),
     "n": ("Ind", "Ind", 0),
@@ -76,9 +74,9 @@ def test_rows_match_the_2025_tables(oracle_dir: Path, program: str, cube: str) -
 
     column_index = 0 if program == "galfit" else 1
     filter_name = cube.rsplit("_", 1)[-1]
-    kpc_per_arcsec = catalogs.galaxy_info(GALAXY).kpc_per_arcsec
     for (z, result), want in zip(results, expected, strict=True):
         fit = FrameFit(float(z), "ok", DUMMY_START, result, None, 0.0)
+        kpc_per_arcsec = float(want["kpc_per_arcsec"])  # the 2025 scale (see test_cosmology)
         row = frame_row(fit, GALAXY, filter_name, program, "A", PIXEL_SCALE, kpc_per_arcsec)
         assert row["z"] == pytest.approx(want[expected.colnames[0]])
         for ours, legacy in COLUMN_MAP.items():
