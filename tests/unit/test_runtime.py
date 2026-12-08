@@ -1,0 +1,106 @@
+"""Unit tests for cmod.runtime (run infrastructure shared by the commands)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+from cmod.runtime import (
+    Manifest,
+    ProgressCallback,
+    Task,
+    TaskOutcome,
+    execute,
+    manifest_header,
+    run_logging,
+)
+
+logger = logging.getLogger("cmod.test_runtime")
+
+
+@dataclass(frozen=True)
+class Job:
+    label: str
+    frames: int
+    log: Path
+
+
+@dataclass(frozen=True)
+class Done:
+    label: str
+    total: int
+
+
+def count(job: Job, on_progress: ProgressCallback | None) -> Done:
+    """A task that logs and reports one step per frame (module level: picklable)."""
+    logger.info("%s: starting", job.label)
+    for step in range(1, job.frames + 1):
+        logger.debug("%s: step %d", job.label, step)
+        if on_progress is not None:
+            on_progress(step, job.frames, 0.05 * step)
+    return Done(job.label, job.frames)
+
+
+@dataclass
+class Recorder:
+    started: list[str] = field(default_factory=list)
+    updates: list[tuple[str, int, int]] = field(default_factory=list)
+    finished: list[str] = field(default_factory=list)
+
+    def start(self, tasks: Sequence[Task]) -> None:
+        self.started = [t.label for t in tasks]
+
+    def update(self, label: str, done: int, total: int, z: float) -> None:
+        self.updates.append((label, done, total))
+
+    def finish(self, outcome: TaskOutcome) -> None:
+        self.finished.append(outcome.label)
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_execute_runs_every_task_with_its_own_log(tmp_path: Path, workers: int) -> None:
+    jobs = [Job(f"job{k}", k + 2, tmp_path / "logs" / f"job{k}.log") for k in range(3)]
+    done: list[Done] = []
+    recorder = Recorder()
+    with run_logging(tmp_path):
+        execute(jobs, count, workers, done.append, recorder)
+
+    assert sorted(d.label for d in done) == ["job0", "job1", "job2"]
+    assert recorder.started == ["job0", "job1", "job2"]
+    for job in jobs:
+        steps = [(d, t) for label, d, t in recorder.updates if label == job.label]
+        assert steps == [(k, job.frames) for k in range(1, job.frames + 1)]
+        text = job.log.read_text()
+        assert f"{job.label}: step {job.frames}" in text  # DEBUG in the task log
+        assert all(other.label not in text for other in jobs if other is not job)
+    run_log = (tmp_path / "cmod.log").read_text()
+    assert run_log.count(": starting") == 3  # INFO of every task in the run log
+    assert "step" not in run_log  # DEBUG stays in the task logs
+    if workers == 2:
+        assert "SpawnProcess" in run_log
+
+
+def test_run_logging_keeps_library_warnings_out_of_the_run_log(tmp_path: Path) -> None:
+    with run_logging(tmp_path):
+        warnings.warn("noisy library warning", RuntimeWarning, stacklevel=1)
+        logger.info("useful message")
+    text = (tmp_path / "cmod.log").read_text()
+    assert "useful message" in text
+    assert "noisy library warning" not in text
+
+
+def test_manifest_is_rewritten_as_it_changes(tmp_path: Path) -> None:
+    manifest = Manifest(tmp_path / "manifest.json", {**manifest_header(["cmod", "x"], {})})
+    content = json.loads((tmp_path / "manifest.json").read_text())
+    assert content["command"] == ["cmod", "x"]
+    assert content["status"] == "running"
+    assert {"cmod_version", "git_commit", "git_dirty", "environment"} <= content.keys()
+    manifest.update(status="finished")
+    assert json.loads((tmp_path / "manifest.json").read_text())["status"] == "finished"
+    assert not (tmp_path / "manifest.tmp").exists()

@@ -280,7 +280,7 @@ Keys: `galaxy`, `filter`, `program`, `z`, `realization`.
 
 | Module | Content |
 | --- | --- |
-| `cmod.runtime` | shared by `cmod run` and `cmod inject`, moved out of `cmod.run`: run directory, manifest, run and cube logs, progress bars, worker pool (refactor, no change of behaviour) |
+| `cmod.runtime` | done: shared by `cmod run` and `cmod inject`, moved out of `cmod.run`: run directory, manifest, run and task logs, worker pool and progress events for any task with a `label`, `frames` and `log` (refactor, no change of behaviour) |
 | `cmod.fitting.galfit` | sigma image and mask options of `feedme_text` (defaults: the stage-A files, checked by the oracle tests) |
 | `cmod.fitting.imfit` | sigma image (`--noise`) and mask, and an I_e range relative to the start (`ImfitLimits.i_e_factor`); same rule |
 | `cmod.psf` | target PSFs (analytic and file) |

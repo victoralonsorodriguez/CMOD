@@ -18,7 +18,8 @@ from cmod.config import RunConfig
 from cmod.cosmology import kpc_per_arcsec
 from cmod.cubes import CubeSearchError
 from cmod.results import read_results
-from cmod.run import CubeOutcome, CubeTask, create_run_dir, run
+from cmod.run import run
+from cmod.runtime import Task, TaskOutcome, create_run_dir
 
 CUBE = "m84_VBIN018_SL_zSimJ_{}.fits"
 
@@ -200,13 +201,13 @@ class RecordingProgress:
     updates: list[tuple[str, int, int]] = field(default_factory=list)
     finished: list[str] = field(default_factory=list)
 
-    def start(self, tasks: Sequence[CubeTask]) -> None:
+    def start(self, tasks: Sequence[Task]) -> None:
         self.planned = {task.label: task.frames for task in tasks}
 
     def update(self, label: str, done: int, total: int, z: float) -> None:
         self.updates.append((label, done, total))
 
-    def finish(self, outcome: CubeOutcome) -> None:
+    def finish(self, outcome: TaskOutcome) -> None:
         self.finished.append(outcome.label)
 
 
