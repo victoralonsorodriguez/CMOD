@@ -35,6 +35,11 @@ cmod = "cmod.cli:main"
 repository = "https://github.com/victoralonsorodriguez/CMOD"
 issues = "https://github.com/victoralonsorodriguez/CMOD/issues"
 
+[project.optional-dependencies]
+plot = [
+    "matplotlib>=3.8",
+]
+
 [dependency-groups]
 dev = [
     "mypy>=1.10",
