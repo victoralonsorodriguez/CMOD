@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import stat
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -64,6 +65,17 @@ def test_inout_start_applies_the_2025_guards() -> None:
     start = imfit.inout_start(low)
     assert (start.r_e, start.pa_deg, start.i_e) == (2, 2, pytest.approx(20.9))
     assert imfit.inout_start(MODEL) == MODEL
+
+
+def test_inout_start_keeps_a_pa_on_the_upper_limit_inside_the_window() -> None:
+    # NGC3393 F070W: the z=0 fit ended on PA = 180 and every z > 0 frame failed
+    # (initial PA outside [1, 179]).
+    high = replace(MODEL, pa_deg=180)
+    start = imfit.inout_start(high)
+    assert start.pa_deg == 178
+    lo, hi = imfit.INOUT_LIMITS.pa_deg
+    assert lo < start.pa_deg < hi
+    assert imfit.inout_start(replace(MODEL, pa_deg=178.9)).pa_deg == pytest.approx(178.9)
 
 
 def test_command_uses_the_2025_options() -> None:
@@ -148,3 +160,21 @@ def test_config_text_centre_modes() -> None:
     assert free.splitlines()[1:3] == ["X0    176", "Y0    158"]
     with pytest.raises(ValueError, match="outside the centre window"):
         imfit.config_text("M84", MODEL, None, CentreConstraint("anchored", (180.0, 158.0)))
+
+
+def test_pa_window_around_the_start() -> None:
+    limits = replace(imfit.INOUT_LIMITS, pa_half_width=90)
+    text = imfit.config_text("NGC3393", replace(MODEL, pa_deg=180), limits)
+    assert "PA    180    90,270\n" in text
+    assert "PA    180    1,179\n" not in imfit.config_text("x", replace(MODEL, pa_deg=180))
+    assert f"PA    {MODEL.pa_deg:g}    1,179" in imfit.config_text("x", MODEL, imfit.INOUT_LIMITS)
+
+
+def test_no_pa_guard_with_a_pa_window() -> None:
+    near_zero = replace(MODEL, pa_deg=0.5)
+    windowed = imfit.ImfitBackend(
+        galaxy="x", inout_limits=replace(imfit.INOUT_LIMITS, pa_half_width=90)
+    )
+    assert windowed.next_model(near_zero).pa_deg == 0.5
+    assert windowed.next_model(replace(MODEL, pa_deg=185)).pa_deg == 185
+    assert imfit.ImfitBackend(galaxy="x").next_model(near_zero).pa_deg == 2

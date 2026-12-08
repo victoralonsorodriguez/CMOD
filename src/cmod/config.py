@@ -12,6 +12,7 @@ Relative paths in the configuration are relative to the current working director
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -77,14 +78,22 @@ class GalfitConfig(_Strict):
     executable: str = "galfit"
 
 
+PA_HALF_WIDTH = 90.0
+"""Default IMFIT PA window: ±90 deg around the start (2025: fixed ``[0, 180]`` / ``[1, 179]``,
+``pa_half_width: null``)."""
+
+
 class ImfitConfig(_Strict):
-    """IMFIT settings (``gain``, ``readnoise``, ``sky``: the 2025 values, see the backlog)."""
+    """IMFIT settings (``gain``, ``readnoise``, ``sky``: the 2025 values, see the backlog).
+
+    The limits are those of 2025 except the PA window, ±``PA_HALF_WIDTH`` around the start.
+    """
 
     gain: PositiveFloat = 4.76
     readnoise: float = Field(default=5.0625, ge=0)
     sky: float = 100
-    first_limits: ImfitLimits = ImfitLimits()
-    inout_limits: ImfitLimits = INOUT_LIMITS
+    first_limits: ImfitLimits = ImfitLimits(pa_half_width=PA_HALF_WIDTH)
+    inout_limits: ImfitLimits = replace(INOUT_LIMITS, pa_half_width=PA_HALF_WIDTH)
     timeout: PositiveFloat = Field(default=600.0, description="seconds per fit")
     executable: str = "imfit"
 

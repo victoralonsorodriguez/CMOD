@@ -64,6 +64,10 @@ class ImfitLimits:
     r_e: tuple[float, float] = (0, 200)
     i_e_factor: float | None = None
     """If set, I_e ranges over ``[I_e / factor, I_e * factor]`` instead of the 2025 limits."""
+    pa_half_width: float | None = None
+    """If set, PA ranges over ``[PA - w, PA + w]`` around the initial value instead of
+    ``pa_deg``. The PA is periodic, so a fixed window such as ``[0, 180]`` cuts through the
+    orientation of galaxies near PA = 0 and pins their fits on its edge."""
 
 
 INOUT_LIMITS = replace(ImfitLimits(), pa_deg=(1, 179), r_e=(1, 200))
@@ -111,6 +115,10 @@ def config_text(
         i_e_range = _range(lim.i_e_low, round(model.i_e + lim.i_e_offset, 3))
     else:
         i_e_range = _range(model.i_e / lim.i_e_factor, model.i_e * lim.i_e_factor)
+    if lim.pa_half_width is None:
+        pa_range = _range(*lim.pa_deg)
+    else:
+        pa_range = _range(model.pa_deg - lim.pa_half_width, model.pa_deg + lim.pa_half_width)
     bounds = centre.bounds(x, y, lim.centre_offset)
     if bounds is None:
         x_line, y_line = f"X0    {format_number(x)}\n", f"Y0    {format_number(y)}\n"
@@ -125,7 +133,7 @@ def config_text(
         f"{x_line}"
         f"{y_line}"
         "FUNCTION Sersic\n"
-        f"PA    {format_number(model.pa_deg)}    {_range(*lim.pa_deg)}\n"
+        f"PA    {format_number(model.pa_deg)}    {pa_range}\n"
         f"ell    {format_number(model.ellipticity)}    {_range(*lim.ellipticity)}\n"
         f"n    {format_number(model.n)}    {_range(*lim.n)}\n"
         f"I_e    {format_number(model.i_e)}    {i_e_range}\n"
@@ -133,20 +141,28 @@ def config_text(
     )
 
 
-def inout_start(previous: SersicModel) -> SersicModel:
+def inout_start(previous: SersicModel, pa_guard: bool = True) -> SersicModel:
     """Initial model for frame k+1 from the best fit of frame k, with the 2025 guards.
 
     The 2025 code nudged values that sat at or below the lower limits: ``I_e <= 1`` gets +20,
-    ``PA <= 1`` becomes 2 and ``r_e <= 1`` becomes 2.
+    ``PA <= 1`` becomes 2 and ``r_e <= 1`` becomes 2. The upper PA limit had no guard, so a z=0
+    fit that ended on PA = 180 (the z=0 upper limit) made every later frame fail, its start
+    being outside the z > 0 range ``[1, 179]``; ``PA >= 179`` now becomes 178, the mirror of
+    the lower guard. Without ``pa_guard`` (a PA window around the start, ``pa_half_width``)
+    the PA is kept as it is.
     """
     if previous.i_e is None:
         raise ValueError("the previous IMFIT model has no I_e")
     return replace(
         previous,
         i_e=previous.i_e + 20 if previous.i_e <= 1 else previous.i_e,
-        pa_deg=2 if previous.pa_deg <= 1 else previous.pa_deg,
+        pa_deg=_guard_pa(previous.pa_deg) if pa_guard else previous.pa_deg,
         r_e=2 if previous.r_e <= 1 else previous.r_e,
     )
+
+
+def _guard_pa(pa_deg: float) -> float:
+    return 2 if pa_deg <= 1 else 178 if pa_deg >= 179 else pa_deg
 
 
 def command(
@@ -288,8 +304,9 @@ class ImfitBackend:
         )
 
     def next_model(self, previous: SersicModel) -> SersicModel:
-        """Previous best fit with the 2025 guards (:func:`inout_start`)."""
-        return inout_start(previous)
+        """Previous best fit with the 2025 guards (:func:`inout_start`; no PA guard with a PA
+        window around the start)."""
+        return inout_start(previous, pa_guard=self.inout_limits.pa_half_width is None)
 
     def fit(
         self,

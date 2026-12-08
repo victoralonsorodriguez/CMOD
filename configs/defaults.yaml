@@ -72,6 +72,7 @@ imfit:
     i_e_offset: 50.0
     r_e: [0.0, 200.0]
     i_e_factor: null
+    pa_half_width: 90.0
   inout_limits:
     centre_offset: [-1.0, 1.0]
     pa_deg: [1.0, 179.0]
@@ -81,6 +82,7 @@ imfit:
     i_e_offset: 50.0
     r_e: [1.0, 200.0]
     i_e_factor: null
+    pa_half_width: 90.0
   timeout: 600.0
   executable: imfit
 redshift_frame: cmb

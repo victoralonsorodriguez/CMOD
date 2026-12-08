@@ -18,7 +18,7 @@ from cmod.config import (
 )
 from cmod.cosmology import Cosmology
 from cmod.fitting.galfit import GalfitBackend
-from cmod.fitting.imfit import INOUT_LIMITS, ImfitBackend
+from cmod.fitting.imfit import INOUT_LIMITS, ImfitBackend, ImfitLimits
 from cmod.isophotes import EllipseFitSettings
 from cmod.pipeline import CubeSettings
 from cmod.psf import MoffatPsf
@@ -42,7 +42,10 @@ def test_defaults_reproduce_the_2025_runs() -> None:
     assert (g.sersic_re, g.sersic_n, g.axis_ratio, g.pa_deg) == (60, 3.0, 0.81, -52)
     assert config.psf == MoffatPsf()
     assert config.cosmology == Cosmology(h0=70, omega_m=0.3)
-    assert config.imfit.inout_limits == INOUT_LIMITS
+    # 2025 limits except the PA window, ±90 deg around the start
+    assert config.imfit.inout_limits == replace(INOUT_LIMITS, pa_half_width=90)
+    assert config.imfit.first_limits == ImfitLimits(pa_half_width=90)
+    assert config.backend("imfit", "M84").inout_limits.pa_half_width == 90  # type: ignore[attr-defined]
 
 
 def test_configs_defaults_yaml_is_in_sync() -> None:

@@ -84,6 +84,18 @@ Found during the migration:
   IC719 HSTF300W still fails: with the right centre the isophotes do not converge either (a
   flat, speckled disc without a nucleus). NGC1440 EucHab is corrupt (values of
   0.3 mag/arcsec², i.e. ~3e8 counts per pixel): to be reported to Polis.
+- **[DECIDED 2026-12-08: IMFIT PA window ±90° around the start by default] The fixed 2025 PA
+  window cut through galaxies near PA = 0.** 2025 limited the IMFIT PA to `[0, 180]` at z = 0
+  and `[1, 179]` after, and only nudged a start at the lower edge (`PA <= 1` → 2). In NGC3393
+  F070W (run of 2026-12-08, all filters) the z = 0 fit ended on PA = 180, the edge of the
+  z = 0 window, and all 108 later frames failed (IMFIT refuses a start outside `[1, 179]`).
+  The other filters give PA ≈ −9° to −21° (159°–171°), so the window edge sits next to the
+  galaxy's orientation; with only a mirrored upper guard (`PA >= 179` → 178, kept for
+  `pa_half_width: null`) the frames ran but the PA stayed on the edge in 106 of 109. The PA is
+  periodic: `pa_half_width: 90` lets it range over ±90° around each start, which never cuts
+  through an orientation; the table folds it into [−90, 90). Stage C already used a wide
+  window (`[-180, 360]`). The GALFIT constraint (`[-90, 90]`) has the same issue for galaxies
+  near PA = ±90 (not changed).
 - The `-hr` command-line switch of `py_initial_condition.py` (keep every other isophote in the
   bulge fit) was not used in the 2025 runs and is not migrated.
 - **GALFIT parameters flagged with `*`** (problems such as hitting a constraint) were set to
