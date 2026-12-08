@@ -45,11 +45,14 @@ Found during the migration:
   when `err < 1`. Kept in `cmod.initial_conditions` for parity.
 - **IMFIT PA folding.** At z=0 the IMFIT input PA is brought into [0, 180] by adding or
   subtracting **90°** (should be 180° for an orientation). Only affects the initial value.
-- **Centre off by one pixel.** The brightest pixel is found with 0-based NumPy indices and
+- **[FIXED 2026-12-08 in `isophotes.CentralPeak.fits_xy`] Centre off by one pixel.** The brightest pixel is found with 0-based NumPy indices and
   written as is to the GALFIT/IMFIT inputs, which use 1-based pixel coordinates. M84 F150W:
   written (176, 158); the centre is only allowed to move ±1 px (GALFIT constraints file,
   IMFIT limits), and at z=0 both fits end exactly on the limit, y = 159.0 (x = 176.78 GALFIT,
   176.69 IMFIT). The fitted centre is therefore pinned by the constraint, not by the data.
+  Without inout every frame restarts from that centre, so y stays at 159.0 at every z. Now
+  written as (177, 159): both programs reach y = 159.67 at z = 0, inside the limits, with or
+  without inout. The ±1 px limit itself is intended (same galaxy in every frame).
 - The `-hr` command-line switch of `py_initial_condition.py` (keep every other isophote in the
   bulge fit) was not used in the 2025 runs and is not migrated.
 - **GALFIT parameters flagged with `*`** (problems such as hitting a constraint) were set to
@@ -94,9 +97,6 @@ Found during the migration:
   only where the frame is resampled to that z (stage C); at native resolution (stages A, B)
   the pixels still subtend the galaxy's own distance, so the local scale is the right one.
 
-- **Fix the centre (0-based → 1-based)** as soon as the GALFIT/IMFIT input writers
-  reproduce the 2025 files, with the oracle expectation updated on purpose. (The initial PA
-  conversion is already fixed.)
 - The mean outer PA is a plain mean; it breaks if the PAs straddle the 0/180 wrap. Use a
   circular mean of `2·PA`.
 

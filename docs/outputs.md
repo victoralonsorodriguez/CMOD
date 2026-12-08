@@ -70,9 +70,8 @@ A failed fit has NaN in every fitted column. Derived values are not rounded.
 
 Notes on some columns:
 
-- **Centre.** `x` and `y` are those returned by GALFIT/IMFIT (1-based FITS pixels). The z = 0
-  start is currently the 0-based NumPy index of the brightest pixel, as in 2025; this
-  off-by-one is a known issue to be fixed (`physics_backlog.md`).
+- **Centre.** `x` and `y` are those returned by GALFIT/IMFIT, in 1-based FITS pixels (the
+  z = 0 start is the brightest pixel in the same coordinates).
 - **Position angle.** Both programs measure it from +y, counter-clockwise. It is defined
   modulo 180°, so the table folds it into [−90, 90) for both (the 2025 IMFIT tables stored
   `PA − 180`).

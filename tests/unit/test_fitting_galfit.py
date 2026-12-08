@@ -12,6 +12,8 @@ from astropy.io import fits
 
 from cmod.fitting import FitError, SersicModel, galfit
 from cmod.fitting.base import format_number
+from cmod.initial_conditions import manual_guess
+from cmod.isophotes import CentralPeak
 
 MODEL = SersicModel(
     x=176, y=158, magnitude=8.93, r_e=36.728, n=1.234, axis_ratio=0.845, pa_deg=-54.05
@@ -154,3 +156,11 @@ def test_run_galfit_needs_the_executable_and_a_sane_timeout(tmp_path: Path) -> N
         galfit.run_galfit(tmp_path, "f", "o", executable="no-such-galfit")
     with pytest.raises(ValueError, match="timeout"):
         galfit.run_galfit(tmp_path, "f", "o", timeout=0, executable=sys.executable)
+
+
+def test_first_model_writes_the_peak_in_fits_pixels() -> None:
+    backend = galfit.GalfitBackend(zeropoint=25, pixel_scale=0.2)
+    guess = manual_guess(r_e=36.7, n=1.2, axis_ratio=0.85, pa_deg=-54.0)
+    model = backend.first_model(guess, CentralPeak(row=158, col=176, value=500.0), 1e4)
+    assert (model.x, model.y) == (177.0, 159.0)
+    assert " 1) 177 159 1 1 " in galfit.feedme_text("in.fits", "out.fits", SETUP, model)

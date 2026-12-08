@@ -209,10 +209,11 @@ class GalfitBackend:
     def first_model(
         self, guess: InitialGuess, peak: CentralPeak, total_counts: float
     ) -> SersicModel:
-        """z=0 model: brightest pixel (0-based, as in 2025), total magnitude to 2 decimals."""
+        """z=0 model: brightest pixel (1-based FITS pixel), total magnitude to 2 decimals."""
+        x, y = peak.fits_xy
         return SersicModel(
-            x=peak.col,
-            y=peak.row,
+            x=x,
+            y=y,
             magnitude=round(counts_to_magnitude(total_counts, self.zeropoint), 2),
             r_e=guess.sersic_re,
             n=guess.sersic_n,

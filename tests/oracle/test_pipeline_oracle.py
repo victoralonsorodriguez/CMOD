@@ -1,8 +1,10 @@
 """End-to-end stage A on M84 F150W (first frames) against the 2025 results.
 
-The z=0 initial conditions differ from 2025 on purpose (PA conversion fixed) and through the
-photutils 3 isophotes, so z=0 is compared with a tolerance; from z=0.05 on the inout chain
-starts from (nearly) the same fit and the results agree with the 2025 tables.
+The z=0 start differs from 2025 on purpose: the PA conversion is fixed and the centre is
+written in 1-based FITS pixels (2025 wrote the 0-based index, so the fitted y stayed on the
+±1 px limit, y = 159.0). At z=0 the centre must now lie inside the limits and the other
+parameters agree with 2025 within 0.5 %; from z=0.05 on, the 2025 inout chain had already left
+the limit and the fits agree within 1e-4.
 """
 
 from __future__ import annotations
@@ -50,7 +52,15 @@ def test_first_frames_match_2025(
         row = expected[index]
         # IMFIT PAs are stored as PA - 180 in the 2025 tables.
         pa = model.pa_deg - 180 if program == "imfit" else model.pa_deg
-        got = (model.x, model.y, model.r_e, model.n, pa)
-        want = (row["X_cent"], row["Y_cent"], row["Eff_rad"], row["Ind"], row["Pos_ang"])
-        rel = 1e-4 if index == 0 else 1e-9
-        assert got == pytest.approx(want, rel=rel, abs=rel), f"z = {frame_fit.z}"
+        shape = (model.r_e, model.n, pa)
+        want_shape = (row["Eff_rad"], row["Ind"], row["Pos_ang"])
+        if index == 0:
+            x0, y0 = result.peak.fits_xy
+            margin = 0.05  # the fitted centre must not sit on the ±1 px limit
+            assert x0 - 1 + margin < model.x < x0 + 1 - margin
+            assert y0 - 1 + margin < model.y < y0 + 1 - margin
+            assert shape == pytest.approx(want_shape, rel=5e-3), "z = 0"
+        else:
+            got = (model.x, model.y, *shape)
+            want = (row["X_cent"], row["Y_cent"], *want_shape)
+            assert got == pytest.approx(want, rel=1e-4), f"z = {frame_fit.z}"

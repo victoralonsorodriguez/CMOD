@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from cmod.fitting import FitError, SersicModel, imfit
+from cmod.initial_conditions import manual_guess
+from cmod.isophotes import CentralPeak
 
 MODEL = SersicModel(
     x=176, y=158, r_e=37.339, n=1.245, pa_deg=125.95, i_e=100.552, ellipticity=0.153
@@ -127,3 +129,13 @@ def test_run_imfit_reports_failures(tmp_path: Path) -> None:
         imfit.run_imfit(tmp_path, "f", "c", setup, executable=_fake_tool(tmp_path, "pass"))
     with pytest.raises(FitError, match="not found"):
         imfit.run_imfit(tmp_path, "f", "c", setup, executable="no-such-imfit")
+
+
+def test_first_model_writes_the_peak_in_fits_pixels() -> None:
+    backend = imfit.ImfitBackend(galaxy="M84")
+    guess = manual_guess(r_e=36.7, n=1.2, axis_ratio=0.85, pa_deg=-54.0)
+    model = backend.first_model(guess, CentralPeak(row=158, col=176, value=500.0), 1e4)
+    assert (model.x, model.y) == (177.0, 159.0)
+    text = imfit.config_text("M84", model, backend.first_limits)
+    assert "X0    177    176,178" in text
+    assert "Y0    159    158,160" in text

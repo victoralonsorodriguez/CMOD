@@ -92,8 +92,10 @@ edges (`pipeline`, `psf`, `results`, `run`).
 ## Conventions
 
 - **Pixels.** NumPy arrays are `[row, col]`, 0-based. GALFIT and IMFIT use 1-based FITS
-  pixels `(x, y) = (col + 1, row + 1)`. The z = 0 start is currently the 0-based index, as in
-  2025 (known off-by-one, see the backlog); later frames start from the program's own output.
+  pixels `(x, y) = (col + 1, row + 1)`. The z = 0 start is the brightest pixel converted to
+  FITS pixels (`CentralPeak.fits_xy`); later frames start from the program's own output. The
+  centre may move ±1 px from its start: the galaxy is the same in every frame, so the centre
+  should not move.
 - **Position angle.** photutils measures from +x; GALFIT and IMFIT from +y, counter-clockwise.
   The initial PA is converted (`pa_fit = pa_photutils − 90`, folded into [−90, 90)); the
   results fold every PA into [−90, 90).
@@ -107,6 +109,8 @@ edges (`pipeline`, `psf`, `results`, `run`).
 On purpose, each with its test:
 
 - initial PA converted from the photutils convention (2025 passed it unconverted);
+- z = 0 centre written in 1-based FITS pixels (2025 wrote the 0-based index, so the fitted y
+  stayed on the ±1 px limit, y = 159.0 for M84 F150W);
 - photutils 3 isophotes (2025: photutils 1.x; the isophotes agree to ~1e-6 in median), which
   move the z = 0 fit slightly;
 - median filter optional; failed fits kept; settings validated; results unrounded, one table
@@ -114,7 +118,7 @@ On purpose, each with its test:
 - kpc scale computed from the redshift with one cosmology (2025 used a fixed table of NED
   scales).
 
-Open physics questions (PSF, IMFIT noise settings, centre, profile-fit weights, cosmology)
+Open physics questions (PSF, IMFIT noise settings, profile-fit weights, cosmology)
 are in [physics_backlog.md](physics_backlog.md); software plans in [roadmap.md](roadmap.md).
 
 ## Validation
@@ -127,3 +131,9 @@ IMFIT, 109 frames each, run 2026-11-20) reproduced the 2025 tables:
 - z > 0: identical parameters (the only differences are the 2025 rounding of the IMFIT axis
   ratio to 3 decimals, ≤ 5e-4);
 - z = 0: within 3e-3 px in R_e and 5e-3° in PA (photutils 3 isophotes).
+
+That run predates the centre fix. With the 1-based centre (M84 F150W, first 3 frames) the
+z = 0 centre leaves the limit (y = 159.67 with both programs, as the 2025 inout chain reached
+from z = 0.05 on), χ²ν drops from 0.239 to 0.222 (GALFIT) and from 0.627 to 0.600 (IMFIT), R_e
+and n change by < 0.1 % and the
+later frames agree with 2025 within 1e-4.

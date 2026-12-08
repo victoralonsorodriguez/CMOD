@@ -40,6 +40,11 @@ class CentralPeak:
     col: int
     value: float
 
+    @property
+    def fits_xy(self) -> tuple[float, float]:
+        """Centre in 1-based FITS pixel coordinates ``(x, y) = (col + 1, row + 1)``."""
+        return float(self.col + 1), float(self.row + 1)
+
 
 def central_peak(frame: FloatArray, crop_factor: int = 10) -> CentralPeak:
     """Brightest pixel of the central region of a frame, used as the galaxy centre.

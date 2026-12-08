@@ -36,6 +36,11 @@ def test_central_peak_finds_the_galaxy_centre() -> None:
     assert peak.value == pytest.approx(1000.0)
 
 
+def test_central_peak_fits_xy_is_one_based() -> None:
+    peak = iso.CentralPeak(row=158, col=176, value=1.0)
+    assert peak.fits_xy == (177.0, 159.0)
+
+
 def test_central_peak_ignores_bright_pixels_outside_the_central_region() -> None:
     frame = _elliptical_galaxy()
     frame[2, 3] = 5000.0  # bright source near the corner

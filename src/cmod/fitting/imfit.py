@@ -232,14 +232,15 @@ class ImfitBackend:
     def first_model(
         self, guess: InitialGuess, peak: CentralPeak, total_counts: float
     ) -> SersicModel:
-        """z=0 model: brightest pixel (0-based, as in 2025), PA folded into [0, 180).
+        """z=0 model: brightest pixel (1-based FITS pixel), PA folded into [0, 180).
 
         As in 2025, an initial ``I_e <= 1`` is replaced by a fifth of the peak value.
         """
         i_e = guess.sersic_ie if guess.sersic_ie > 1 else round(peak.value / 5, 3)
+        x, y = peak.fits_xy
         return SersicModel(
-            x=peak.col,
-            y=peak.row,
+            x=x,
+            y=y,
             i_e=i_e,
             r_e=guess.sersic_re,
             n=guess.sersic_n,

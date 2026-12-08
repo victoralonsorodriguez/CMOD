@@ -60,9 +60,10 @@ class FakeBackend:
     def first_model(
         self, guess: InitialGuess, peak: CentralPeak, total_counts: float
     ) -> SersicModel:
+        x, y = peak.fits_xy
         return SersicModel(
-            x=peak.col,
-            y=peak.row,
+            x=x,
+            y=y,
             r_e=guess.sersic_re,
             n=guess.sersic_n,
             pa_deg=guess.pa_deg,

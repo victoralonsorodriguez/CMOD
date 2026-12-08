@@ -31,9 +31,8 @@ class SersicModel:
     """One Sérsic component, in the conventions of GALFIT and IMFIT.
 
     Attributes:
-        x, y: centre in the pixel coordinates written to the fit input. GALFIT and IMFIT use
-            1-based FITS coordinates; the 2025 code wrote 0-based NumPy indices (see
-            ``docs/physics_backlog.md``), so the caller decides which ones go in.
+        x, y: centre in 1-based FITS pixel coordinates, as GALFIT and IMFIT read and write
+            them (NumPy ``[row, col]`` is ``(x, y) = (col + 1, row + 1)``).
         r_e: effective radius in pixels.
         n: Sérsic index.
         pa_deg: position angle in degrees, counter-clockwise from +y.

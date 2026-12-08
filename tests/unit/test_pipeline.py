@@ -129,6 +129,6 @@ def test_given_initial_conditions_skip_the_isophotes(tmp_path: Path) -> None:
 
     first_start = backend.calls[0][0]
     assert (first_start.r_e, first_start.n, first_start.pa_deg) == (12.0, 2.0, -60.0)
-    assert (first_start.x, first_start.y) == (35, 30)  # centre still from the brightest pixel
+    assert (first_start.x, first_start.y) == (36, 31)  # centre still from the brightest pixel
     assert result.guess is guess
     assert result.settings.initial_conditions == "manual"
