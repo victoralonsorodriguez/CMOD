@@ -73,6 +73,7 @@ list only what changes.
 ## Tests
 
 - `tests/unit/`: fast, no binaries, no heavy data. Run in CI.
+- `tests/integration/`: run GALFIT/IMFIT on small synthetic inputs (skipped without them).
 - `tests/oracle/`: compare against the legacy reference runs stored in `data/oracle/`.
 - Markers `galfit`, `imfit`, `oracle`: skipped automatically when the resource is missing.
 - Marker `slow`: skipped unless `uv run pytest --run-slow` (do it before closing a migration step).
@@ -93,6 +94,7 @@ uv run pytest
 ```
 src/cmod/          package
 tests/unit/        fast tests
+tests/integration/ tests that run GALFIT/IMFIT on synthetic inputs
 tests/oracle/      parity tests against the legacy code
 tests/data/        tiny fixtures (the only FITS files in git)
 configs/           defaults, galaxy table, runs/*.yaml

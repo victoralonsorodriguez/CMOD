@@ -1,10 +1,13 @@
-"""PSF for the fits: an analytic Moffat built with GALFIT, or a PSF read from a file.
+"""PSFs: the stage-A PSF (analytic Moffat built with GALFIT, or a file) and target PSFs.
 
 Migrated from ``legacy/master_2025/py_psf.py`` and ``py_psf_script.py``. The 2025 "large"
 PSF is a circular Moffat (FWHM 2.0336 px, beta 1.8781) as large as the image (one pixel
 larger along an even axis, so that it has a central pixel), normalised to unit sum. Its
 parameters are questioned in ``docs/physics_backlog.md``; the reference PSF of the project is
 ``psf_small_stacked_original_flux_norm.fits``.
+
+Target PSFs (stage B, ``docs/injection.md``) are odd-sized float64 images with unit sum: a
+circular Gaussian integrated over the pixels, or a FITS image (:func:`target_psf`).
 """
 
 from __future__ import annotations
@@ -16,16 +19,20 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from numpy.typing import NDArray
+from scipy.special import erf
 
 from cmod.fitting.base import FitError, format_number, run_tool
 
 __all__ = [
+    "GaussianPsf",
     "MoffatPsf",
     "build_moffat_psf",
+    "gaussian_psf",
     "load_psf",
     "moffat_feedme_text",
     "normalise",
     "psf_shape",
+    "target_psf",
 ]
 
 FloatArray = NDArray[np.floating]
@@ -131,4 +138,70 @@ def load_psf(path: Path) -> FloatArray:
     if data.ndim != 2:
         raise ValueError(f"{path} is not a 2-D image")
     result: FloatArray = data.astype(data.dtype.newbyteorder("="))
+    return result
+
+
+GAUSSIAN_HALF_WIDTH = 4.0
+"""Default half-width of a Gaussian PSF image, in FWHMs (the flux beyond is < 1e-20)."""
+
+
+@dataclass(frozen=True)
+class GaussianPsf:
+    """Circular Gaussian target PSF.
+
+    Attributes:
+        fwhm_arcsec: full width at half maximum.
+        size: side of the image in pixels (odd); by default ``2 * GAUSSIAN_HALF_WIDTH`` FWHMs.
+    """
+
+    fwhm_arcsec: float
+    size: int | None = None
+
+    def __post_init__(self) -> None:
+        if not self.fwhm_arcsec > 0:
+            raise ValueError(f"fwhm_arcsec must be positive, got {self.fwhm_arcsec}")
+        if self.size is not None and (self.size < 1 or self.size % 2 == 0):
+            raise ValueError(f"the PSF size must be a positive odd number, got {self.size}")
+
+
+def gaussian_psf(psf: GaussianPsf, pixel_scale: float) -> FloatArray:
+    """Circular Gaussian integrated over each pixel, centred on the central pixel, unit sum.
+
+    Integrating (instead of sampling the centre of each pixel) keeps the FWHM right when the
+    PSF is barely sampled.
+    """
+    if not pixel_scale > 0:
+        raise ValueError(f"pixel_scale must be positive, got {pixel_scale}")
+    fwhm = psf.fwhm_arcsec / pixel_scale
+    size = psf.size or 2 * math.ceil(GAUSSIAN_HALF_WIDTH * fwhm) + 1
+    sigma = fwhm / (2 * math.sqrt(2 * math.log(2)))
+    edges = np.arange(size + 1, dtype=np.float64) - size / 2
+    cdf = 0.5 * (1 + erf(edges / (sigma * math.sqrt(2))))
+    profile = np.diff(cdf)
+    return _unit_sum(np.outer(profile, profile))
+
+
+def target_psf(psf: GaussianPsf | Path, pixel_scale: float) -> FloatArray:
+    """Target PSF image: odd-sized, float64, unit sum.
+
+    Raises:
+        ValueError: if a PSF file is not 2-D with odd sides, or has a non-positive sum.
+    """
+    if isinstance(psf, GaussianPsf):
+        return gaussian_psf(psf, pixel_scale)
+    data = load_psf(psf)
+    if any(side % 2 == 0 for side in data.shape):
+        raise ValueError(f"{psf}: a target PSF needs odd sides, got {data.shape}")
+    return _unit_sum(data)
+
+
+def _unit_sum(psf: FloatArray) -> FloatArray:
+    """PSF in float64 divided by its float64 sum."""
+    data = np.asarray(psf, dtype=np.float64)
+    if not np.all(np.isfinite(data)):
+        raise ValueError("the PSF has non-finite values")
+    total = float(np.sum(data))
+    if not total > 0:
+        raise ValueError(f"the PSF sum must be positive, got {total}")
+    result: FloatArray = data / total
     return result

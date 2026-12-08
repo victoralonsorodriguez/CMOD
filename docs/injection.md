@@ -34,10 +34,14 @@ What this measures, and what not:
 ## Stages
 
 ```
-stage A (cmod run)            stage B (cmod.synthetic)                       stage C (cmod.recovery)
-MUSE cubes ─► fit per frame ─► B.1 truth + model on the target grid ─► B.2 inject ─► refit ─► compare
-results/<galaxy>.parquet       kpc → target px, magnitude law, target PSF     background   same program
+stage A (cmod run)             stage B (cmod.synthetic)                              stage C (cmod.recovery)
+MUSE cubes ─► fit per frame ─► B.1 truth + model on the target grid ─► B.2 inject ─► synthetic ─► refit per plane
+results/<galaxy>.parquet       kpc → target px, magnitude law, target PSF    background   cubes        results/<galaxy>.parquet
 ```
+
+Stage B turns each stage-A cube into a **synthetic cube**: the same galaxy, one plane per z,
+as the target telescope would see it. Stage C works on the synthetic cubes as stage A works
+on the MUSE cubes (with its own starts, see below), so B and C only meet through files.
 
 | Stage | What | Package |
 | --- | --- | --- |
@@ -95,7 +99,14 @@ Control case (milestone 1): R_e = 4 kpc at z = 1 with the default cosmology and 
   - analytic: circular Gaussian of a given FWHM, odd size, normalised to unit sum in float64
     (provisional for the proof of concept: FWHM 0.145″ for F444W);
   - file: a FITS PSF (STPSF or empirical), checked for odd size and renormalised.
-- Check (milestone 2): the total flux of the noiseless model matches the requested magnitude.
+- Check (milestone 2, `tests/integration/test_synthetic_model_render.py`): the flux of the
+  noiseless model matches the requested magnitude within 2e-3 mag with both programs, and
+  GALFIT and `makeimage` render the same image. What is missing comes from the programs'
+  pixel sampling of the central cusp (~1e-3 mag at R_e = 4 px) and from the wings beyond the
+  image edges: n = 4 with R_e = 16.6 px loses 0.029 mag in 301 × 301 px (the recovered
+  magnitude is the extrapolated total, so it is still compared with the full magnitude).
+- Target PSF: the Gaussian is integrated over each pixel (not sampled at the pixel centre),
+  so its width stays right when it is barely sampled; by default it spans ±4 FWHM.
 
 ## B.2 Background
 
@@ -116,9 +127,33 @@ regenerated on its own. The seeds go to the table.
 The synthetic image is `model + background`; the model has no Poisson noise of its own
 (backlog).
 
+### Synthetic cubes
+
+The output of stage B is one FITS cube per (galaxy, filter, program, realization), always
+written (it is the input of stage C):
+
+```
+synthetic/<galaxy>_<filter>_<program>_r00.fits
+  IMAGE    model + background, one plane per injected z          (the cube stage C fits)
+  SIGMA    sigma map per plane
+  MASK     mask per plane (non-zero = ignored), if the background has one
+  MODEL    noiseless model per plane                             (to check the injection)
+  REDSHIFTS table: plane index, z, seed of the plane
+```
+
+- Planes in counts of the target zeropoint (MJy/sr when the background is a mosaic in
+  MJy/sr), not in mag/arcsec² as the MUSE cubes (the background makes pixels negative).
+- Only the injected z have a plane (skipped frames have none); `REDSHIFTS` maps planes to z,
+  and `CDELT3` is written when the z are evenly spaced. The header records the target
+  (instrument, pixel scale, zeropoint, units, PSF, background) and the stage-A run.
+- The target PSF goes next to the cubes (`synthetic/psf_<filter>.fits`).
+- In float32, 108 planes of 301 × 301 px are ~39 MB per extension; `MODEL` and `MASK` can be
+  left out (`synthetic.extensions`).
+
 ## C Recovery
 
-- Same program as A and B, with the image, the sigma map and the mask.
+- Input: the synthetic cubes; each plane is fitted with the same program as A and B, with its
+  sigma map and mask.
 - Start (`recovery.start`):
   - `moments` (default): blind, from the image moments of the synthetic image
     (`photutils.morphology.data_properties`: centroid, ellipticity, orientation, half-light
@@ -169,7 +204,8 @@ and C until one is chosen.
 
 ```bash
 cmod inject runs/<stage-A run> [CONFIG.yaml ...] [--set KEY=VALUE] [--galaxies ...] [--filters ...]
-cmod run CONFIG.yaml           # later: stages: [A, B, C] runs everything in one go
+cmod run CONFIG.yaml --full    # later: stages A, B and C in one run (= --stages A B C,
+                               # or stages: [A, B, C] in the YAML)
 ```
 
 `cmod inject` reads the stage-A run (its `config.yaml`, `manifest.json` and `results/`), so
@@ -194,7 +230,9 @@ recovery:
   perturbation: {r_e: 0.2, n: 0.3, magnitude: 0.3, axis_ratio: 0.1, pa_deg: 10}
   constraints: {centre: 3, magnitude: 2, r_e: [0.5, 500], n: [0.2, 8]}
 workers: 4
-save_images: false
+synthetic:
+  extensions: [image, sigma, mask, model]
+keep_workdirs: false              # fit directories (residuals, logs) of every fit
 ```
 
 Defaults: every frame, one realization, Gaussian noise (no real background is available
@@ -210,10 +248,14 @@ config.yaml, manifest.json   manifest also records the stage-A run (path, commit
                              results) and every target file (PSF, background) with md5
 cmod.log, logs/<galaxy>_<filter>_<program>.log
 truth/<galaxy>.parquet       B.1 truth table, skipped frames with their reason
+synthetic/<galaxy>_<filter>_<program>_r00.fits   B: synthetic cubes (see above)
 results/<galaxy>.parquet     C: one row per (filter, program, z, realization)
-images/<galaxy>/<filter>/<program>/z1.00_r00/   model, background, sigma, mask, image,
-                             residual (with save_images, and always for failed fits)
+work/<galaxy>/<filter>/<program>/r00/z1.00/      C: fit directories (failed fits; all with
+                             keep_workdirs), with the residual image
 ```
+
+`cmod inject` runs B and C; they can also run apart (`cmod synth`, then `cmod recover` on a
+directory of synthetic cubes), e.g. to refit the same cubes with another start.
 
 Parallelism: unlike stage A (a cube is a chain of frames, run in order), the synthetic images
 are independent (except with `recovery.start: inout`, which chains the z of each (cube,
@@ -243,7 +285,7 @@ Keys: `galaxy`, `filter`, `program`, `z`, `realization`.
 | `cmod.fitting.imfit` | `makeimage`, sigma image and mask, same rule |
 | `cmod.psf` | target PSFs (analytic and file) |
 | `cmod.synthetic.truth` | B.1 truth table (pure): redshift selection, magnitude law, analytic Sérsic flux, skipped frames |
-| `cmod.synthetic.model` | `SersicSource`: model on the target grid |
+| `cmod.synthetic.model` | model on the target grid (GALFIT `P) 1` or `makeimage`) |
 | `cmod.synthetic.background` | `Background` interface, `GaussianNoise`, `MosaicCutouts` |
 | `cmod.recovery` | starts (`moments`, `isophotes`, `perturbed_truth`, `inout`), refit, results rows |
 | `cmod.inject` | orchestration of B and C and the `cmod inject` command |
@@ -257,8 +299,8 @@ milestone); tolerances and details are decided as the milestones come.
 0. **Design** (this document), roadmap and backlog updated.
 1. **Truth table** (`cmod.synthetic.truth`, done). Test: 4 kpc at z = 1 and 0.03″/px ≈
    16.6 px. The `cmod.runtime` refactor moves to milestone 4, where `cmod inject` needs it.
-2. **Model and target PSF.** Test: the flux of the noiseless model matches the requested
-   magnitude.
+2. **Model and target PSF** (`cmod.psf.target_psf`, `cmod.synthetic.model`, done). Test: the
+   flux of the noiseless model matches the requested magnitude.
 3. **Closed loop without noise.** The program recovers the injected parameters within a
    tolerance agreed then. If this fails, nothing else goes on.
 4. **End to end with Gaussian noise**, with the `cmod.runtime` refactor and `cmod inject`: IC719, F444W, first z = 0.5, 1 and 2 with 5

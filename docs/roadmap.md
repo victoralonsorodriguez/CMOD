@@ -16,8 +16,8 @@ Features agreed or proposed that are not implemented yet. Physics changes go to
   `stages: [A, B, C]` to run everything in one go, the telescope catalogue for Euclid and HST,
   real backgrounds, and optionally an `ImageSource` (the MUSE frame resampled to the target
   grid) behind the same interface as the Sérsic model.
-- **Synthetic images as FITS cubes.** With `save_images`, also one FITS cube per (cube,
-  program, realization) with the synthetic images of every z, to inspect them as a data cube
-  (e.g. in DS9). Replaces the "resampled frames as a FITS cube" idea of the abandoned stage C.
+- **Residual cubes.** Besides the synthetic cubes of stage B (designed), an optional cube of
+  the stage-C residuals per (cube, program, realization), to inspect the refits as a data
+  cube in DS9.
 - **`imfit.max_threads`.** IMFIT is OpenMP-enabled; with several cubes in parallel each IMFIT
   uses every core. Pass `--max-threads` to share them.

@@ -166,3 +166,6 @@ result. Not to be solved during the implementation.
     A; values to be justified, and the four starts compared.
 14. **Frames not injected**: failed stage-A fit, suspect parameters or a parameter on a limit
     of the stage-A fit; check that the criterion does not remove the interesting frames.
+15. **Size of the synthetic image.** The model is truncated at the image edges (301 px: n = 4
+    with R_e = 16.6 px loses 3 % of its light). Check that the image is large enough at
+    every z, or size it from R_e and n.
