@@ -54,7 +54,8 @@ YAML files, then `--set KEY=VALUE` and the shortcut options). Each run writes to
 manifest.json            commit, Python/package/GALFIT/IMFIT versions, inputs (size, date,
                          md5), outcome of every cube; rewritten as the run progresses
 config.yaml              resolved configuration (after applying defaults)
-cmod.log                 full log (DEBUG), worker processes included
+cmod.log                 run log (INFO): progress and outcome of every cube, failed fits
+logs/<gal>_<filter>_<program>.log   full log of one cube (DEBUG), library warnings
 checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon as it ends;
                          removed once results/ is written, kept if the run is interrupted
 results/<gal>.parquet    one table per galaxy: every filter, program, stage and z (+ .csv)

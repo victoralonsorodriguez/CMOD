@@ -58,7 +58,7 @@ Every row of the results carries its stage.
 
 `cmod.run` runs every (cube, program) of the configuration, in parallel across cubes, and
 writes the run directory; `cmod.cubes` finds the cubes, `cmod.config` validates the settings,
-`cmod.cli` is the command line.
+`cmod.cli` is the command line; `cmod.progress` draws its progress bars.
 
 ## Modules
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -164,3 +165,18 @@ def test_first_model_writes_the_peak_in_fits_pixels() -> None:
     model = backend.first_model(guess, CentralPeak(row=158, col=176, value=500.0), 1e4)
     assert (model.x, model.y) == (177.0, 159.0)
     assert " 1) 177 159 1 1 " in galfit.feedme_text("in.fits", "out.fits", SETUP, model)
+
+
+def test_sersic_model_str_is_aligned_and_shows_the_parametrisation_in_use() -> None:
+    galfit_text = str(MODEL)
+    assert galfit_text == (
+        "x= 176.00 y= 158.00 R_e=  36.728 n= 1.234 PA= -54.05 mag=   8.930   q=   0.845"
+    )
+    imfit_model = SersicModel(x=176.5, y=159, r_e=30, n=1, pa_deg=120, i_e=60.5, ellipticity=0.2)
+    imfit_text = str(imfit_model)
+    assert imfit_text == (
+        "x= 176.50 y= 159.00 R_e=  30.000 n= 1.000 PA= 120.00 I_e=  60.500 ell=   0.200"
+    )
+    assert [m.start() for m in re.finditer("=", galfit_text)] == [
+        m.start() for m in re.finditer("=", imfit_text)
+    ]  # same columns for both programs

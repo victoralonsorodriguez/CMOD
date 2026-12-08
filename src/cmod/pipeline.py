@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import shutil
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -44,6 +45,15 @@ PSF_NAME = "psf.fits"
 """Name of the PSF inside every fit directory (the backends expect it)."""
 
 STAGE = "A"
+
+PROGRESS_EVERY = 25
+"""Frames between two progress messages (INFO) of a cube."""
+
+LABEL_WIDTH = 22
+"""Minimum width of the cube label in the z=0 message, so that the parallel cubes line up."""
+
+FrameCallback = Callable[[int, int, float], None]
+"""Called as ``(frames_done, n_frames, z)`` before the first frame and after every frame."""
 
 
 class CubeError(RuntimeError):
@@ -154,7 +164,12 @@ def _write_psf(settings: CubeSettings, image_shape: tuple[int, int], workdir: Pa
 
 
 def run_cube(
-    cube_path: Path, backend: FitBackend, settings: CubeSettings, workdir: Path
+    cube_path: Path,
+    backend: FitBackend,
+    settings: CubeSettings,
+    workdir: Path,
+    label: str | None = None,
+    on_frame: FrameCallback | None = None,
 ) -> CubeResult:
     """Run stage A on one cube with one backend.
 
@@ -163,10 +178,13 @@ def run_cube(
         backend: fitting program.
         settings: run settings.
         workdir: empty or new directory for the PSF and the per-fit directories.
+        label: prefix of the log messages (the cube file and program by default).
+        on_frame: progress callback (:data:`FrameCallback`), e.g. for a progress bar.
 
     Raises:
         CubeError: if the cube cannot be read or the z=0 initial conditions fail.
     """
+    label = label or f"{cube_path.name} {backend.name}"
     mu, header = _read_cube(cube_path)
     workdir.mkdir(parents=True, exist_ok=True)
     if any(workdir.iterdir()):
@@ -177,6 +195,8 @@ def run_cube(
     redshifts = frames.frame_redshifts(counts.shape[0], float(header["CDELT3"]))
     if settings.max_frames is not None:
         redshifts = redshifts[: settings.max_frames]
+    report = on_frame or (lambda done, total, z: None)
+    report(0, len(redshifts), redshifts[0])
     psf_path = _write_psf(settings, (counts.shape[1], counts.shape[2]), workdir)
 
     first = frames.prepare_frame(counts[0], settings.median_kernel)
@@ -188,11 +208,14 @@ def run_cube(
     except Exception as exc:  # isophotes and curve_fit raise several error types
         raise CubeError(f"no initial conditions for {cube_path.name}: {exc}") from exc
     start = initial = backend.first_model(guess, peak, float(np.nansum(first)))
-    source = settings.initial_conditions
-    logger.info("%s %s: z=0 start (%s) %s", cube_path.name, backend.name, source, start)
+    logger.info("%-*s z=0 start %-11s %s", LABEL_WIDTH, f"{label}:",
+                f"({settings.initial_conditions})", start)  # fmt: skip
 
     results: list[FrameFit] = []
     for index, z in enumerate(redshifts):
+        if index and index % PROGRESS_EVERY == 0:
+            logger.info("%s: %d/%d frames done, next z=%.2f", label, index, len(redshifts), z,
+                        extra={"progress": True})  # fmt: skip
         frame = first if index == 0 else frames.prepare_frame(counts[index], settings.median_kernel)
         fit_dir = workdir / f"z{z:.2f}"
         fit_dir.mkdir()
@@ -203,15 +226,16 @@ def run_cube(
             result = backend.fit(frame, header, start, first=first_limits, workdir=fit_dir)
         except FitError as exc:
             seconds = time.perf_counter() - t0
-            logger.warning("%s z=%.2f: %s fit failed: %s", cube_path.name, z, backend.name, exc)
+            logger.warning("%s: z=%.2f fit failed: %s", label, z, exc)
             results.append(FrameFit(z, "failed", start, None, str(exc), seconds))
+            report(index + 1, len(redshifts), z)
             continue  # inout: keep the last start, as the 2025 code did
         seconds = time.perf_counter() - t0
         results.append(FrameFit(z, "ok", start, result, None, seconds))
-        logger.debug(
-            "%s z=%.2f: R_e = %.3f px (%.1f s)", cube_path.name, z, result.model.r_e, seconds
-        )
+        logger.debug("%s: z=%.2f %s chi2_nu=%.4f (%.1f s)", label, z, result.model,
+                     result.chi2_nu, seconds)  # fmt: skip
         start = backend.next_model(result.model) if settings.inout else initial
         if not settings.keep_workdirs:
             shutil.rmtree(fit_dir)
+        report(index + 1, len(redshifts), z)
     return CubeResult(cube_path, backend.name, STAGE, peak, guess, results, settings)

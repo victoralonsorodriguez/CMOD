@@ -19,9 +19,13 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from rich.console import Console
+from rich.logging import RichHandler
+
 import cmod
 from cmod.config import ConfigError, RunConfig, dump_config, load_config, parse_override
 from cmod.cubes import CubeSearchError, find_cubes
+from cmod.progress import ProgressBars
 
 __all__ = ["main"]
 
@@ -111,16 +115,29 @@ def _config(args: argparse.Namespace) -> RunConfig:
 CONSOLE_HANDLER = "cmod-console"
 
 
-def _setup_console(verbose: bool) -> None:
+def _is_progress(record: logging.LogRecord) -> bool:
+    """Progress messages every few frames, replaced by the bars on a terminal."""
+    return bool(getattr(record, "progress", False))
+
+
+def _setup_console(verbose: bool, console: Console) -> None:
+    """Console log: rich on a terminal (with progress bars), plain text otherwise."""
     root = logging.getLogger()
     for old in [h for h in root.handlers if h.get_name() == CONSOLE_HANDLER]:
         root.removeHandler(old)  # main() called twice in one process (tests)
-    handler = logging.StreamHandler(sys.stderr)
+    handler: logging.Handler
+    if console.is_terminal:
+        handler = RichHandler(console=console, show_path=False, log_time_format="%H:%M:%S")
+        handler.addFilter(lambda record: not _is_progress(record))
+    else:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S")
+        )
     handler.set_name(CONSOLE_HANDLER)
-    if not verbose:  # library warnings (numpy, photutils, scipy) only in the run log
+    if not verbose:  # library warnings (numpy, photutils, scipy) only in the cube logs
         handler.addFilter(lambda record: record.name != "py.warnings")
     handler.setLevel(logging.DEBUG if verbose else logging.INFO)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S"))
     root.addHandler(handler)
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
     for noisy in ("matplotlib", "PIL"):
@@ -153,14 +170,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write(dump_config(config))
         return EXIT_OK
 
-    _setup_console(args.verbose)
+    console = Console(stderr=True)
+    _setup_console(args.verbose, console)
     try:
         config = _config(args)
         if args.dry_run:
             return _dry_run(config)
         from cmod.run import run  # heavy imports only when running
 
-        report = run(config, argv=["cmod", *(argv if argv is not None else sys.argv[1:])])
+        command = ["cmod", *(argv if argv is not None else sys.argv[1:])]
+        if console.is_terminal:
+            with ProgressBars(console) as bars:
+                report = run(config, argv=command, progress=bars)
+        else:
+            report = run(config, argv=command)
     except (ConfigError, CubeSearchError) as exc:
         logger.error("%s", exc)
         return EXIT_USAGE

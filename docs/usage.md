@@ -37,9 +37,15 @@ uv run cmod run --galaxies M84 --dry-run       # list what would run, run nothin
 ```
 
 Each run creates a new directory `runs/<YYYYmmdd_HHMMSS>_<name>/` (see
-[outputs.md](outputs.md)); runs are never overwritten. Progress goes to the console (INFO) and
-everything, worker processes included, to `cmod.log` (DEBUG). `-v` shows the debug output and
-the library warnings on the console too.
+[outputs.md](outputs.md)); runs are never overwritten. The console and `cmod.log` show the
+progress of the run (INFO): the start of every cube with its z=0 initial model, a line every
+25 frames, failed fits and the outcome of every cube. On a terminal the console shows instead
+live progress bars (one per running cube, with its last z, and one for every frame of the run,
+with the time left) under the log messages; when the output is redirected to a file it stays
+plain text. The frame by frame detail of each cube
+(every command, fitted model and time, library warnings) is in
+`logs/<galaxy>_<filter>_<program>.log` (DEBUG). `-v` shows the debug output and the library
+warnings on the console too.
 
 Every selected cube is fitted with every selected program. Cubes run in parallel with
 `--workers N` (one process per cube); the frames of a cube are fitted in order.

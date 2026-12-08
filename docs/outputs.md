@@ -7,7 +7,10 @@
 ```
 config.yaml        resolved configuration (every setting, defaults applied)
 manifest.json      provenance and outcome of every cube, rewritten as the run progresses
-cmod.log           full log (DEBUG), worker processes and library warnings included
+cmod.log           run log (INFO): progress and outcome of every cube, failed fits
+logs/<galaxy>_<filter>_<program>.log
+                   full log of one cube (DEBUG): every fit command, fitted model and time,
+                   library warnings
 results/<galaxy>.parquet  (and <galaxy>.csv with csv: true)
                    final tables, one per galaxy
 checkpoints/<galaxy>_<filter>_<program>.parquet

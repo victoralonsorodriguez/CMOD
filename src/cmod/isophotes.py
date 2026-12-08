@@ -194,7 +194,9 @@ def fit_isophotes(
             last_error = exc
             continue
         if len(isolist) > 1:
-            logger.info("isophotes converged with initial PA = %.2f deg (%d)", pa_deg, len(isolist))
+            logger.debug(
+                "isophotes converged with initial PA = %.2f deg (%d)", pa_deg, len(isolist)
+            )
             return _to_plain_table(isolist[1:].to_table())
     raise IsophoteFitError(
         f"no isophotes converged for {len(settings.initial_pa_deg)} initial position angles"

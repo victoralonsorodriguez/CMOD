@@ -54,6 +54,22 @@ class SersicModel:
     i_e: float | None = None
     ellipticity: float | None = None
 
+    def __str__(self) -> str:
+        """Fixed-width form for logs (aligned in columns), with the program's parametrisation."""
+        parts = [
+            f"x={self.x:7.2f}",
+            f"y={self.y:7.2f}",
+            f"R_e={self.r_e:8.3f}",
+            f"n={self.n:6.3f}",
+            f"PA={self.pa_deg:7.2f}",
+        ]
+        optional = {"mag": self.magnitude, "q": self.axis_ratio, "I_e": self.i_e,
+                    "ell": self.ellipticity}  # fmt: skip
+        parts += [
+            f"{name:>3}={value:8.3f}" for name, value in optional.items() if value is not None
+        ]
+        return " ".join(parts)
+
 
 @dataclass(frozen=True)
 class FitResult:

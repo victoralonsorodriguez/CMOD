@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,7 @@ import pytest
 from astropy.io import fits
 from synthetic import FAST_ELLIPSE, FakeBackend, psf_file, write_cube
 
+from cmod import pipeline
 from cmod.initial_conditions import manual_guess
 from cmod.isophotes import EllipseFitSettings
 from cmod.pipeline import CubeError, CubeSettings, run_cube
@@ -132,3 +134,23 @@ def test_given_initial_conditions_skip_the_isophotes(tmp_path: Path) -> None:
     assert (first_start.x, first_start.y) == (36, 31)  # centre still from the brightest pixel
     assert result.guess is guess
     assert result.settings.initial_conditions == "manual"
+
+
+def test_run_cube_logs_with_the_label_and_reports_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(pipeline, "PROGRESS_EVERY", 2)
+    events: list[tuple[int, int]] = []
+    cube = write_cube(tmp_path / "cube.fits")
+    with caplog.at_level(logging.INFO, logger="cmod.pipeline"):
+        run_cube(cube, FakeBackend(), _settings(tmp_path), tmp_path / "work", "M84 F150W fake",
+                 lambda done, total, z: events.append((done, total)))  # fmt: skip
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages[0].startswith(
+        "M84 F150W fake:        z=0 start (isophotes) x=  36.00 y=  31.00"
+    )
+    assert messages[1:] == ["M84 F150W fake: 2/4 frames done, next z=0.10"]
+    assert getattr(
+        caplog.records[1], "progress", False
+    )  # hidden on a terminal, where the bars show it
+    assert events == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]
