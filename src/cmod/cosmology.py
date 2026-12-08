@@ -1,110 +1,108 @@
-import numpy as np
+"""Cosmology: redshift to physical scale (kpc per arcsec).
+
+The galaxy catalogue gives redshifts, not scales; the scale is computed here with one stated
+cosmology. Which redshift a frame's scale uses depends on whether the frame was resampled:
+
+- at native resolution (stage A, the cubes as they are; stage B), every pixel still subtends
+  the galaxy's own distance, so every frame uses the galaxy's local redshift;
+- once frames are resampled to the apparent size at their redshift (stage C, not implemented),
+  each frame uses its own redshift, except z = 0, where the scale would collapse to 0
+  (nothing is at z = 0): that frame uses the local redshift.
+
+Replaces the 2025 code, which computed ``FlatLambdaCDM(H0=70, Om0=0.3)`` at the frame
+redshift and then overwrote it with a per-galaxy table of NED scales for every frame
+(``legacy/master_2025/py_dataframe.py``, ``py_galfit_kpc_correction.py``); the default
+cosmology is the one of that code (see ``docs/physics_backlog.md``).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import cache
+from typing import Literal
+
+from astropy import constants
+from astropy import units as u
 from astropy.cosmology import FlatLambdaCDM
 
-from .utils import round_number
+__all__ = [
+    "DEFAULT_COSMOLOGY",
+    "SPEED_OF_LIGHT_KM_S",
+    "Cosmology",
+    "RedshiftFrame",
+    "kpc_per_arcsec",
+    "scale_redshift",
+    "velocity_to_redshift",
+]
+
+SPEED_OF_LIGHT_KM_S = float(constants.c.to_value(u.km / u.s))
+
+RedshiftFrame = Literal["heliocentric", "cmb"]
+"""Reference frame of a galaxy's local redshift: as observed, or in the 3K CMB frame."""
 
 
+@dataclass(frozen=True)
+class Cosmology:
+    """A flat ΛCDM cosmology (no radiation, as astropy's ``FlatLambdaCDM`` default).
+
+    Attributes:
+        h0: Hubble constant (km/s/Mpc).
+        omega_m: matter density at z = 0.
+    """
+
+    h0: float = 70.0
+    omega_m: float = 0.3
+
+    def __post_init__(self) -> None:
+        if self.h0 <= 0:
+            raise ValueError(f"h0 must be positive, got {self.h0}")
+        if not 0 < self.omega_m <= 1:
+            raise ValueError(f"omega_m must be in (0, 1], got {self.omega_m}")
 
 
-###------------------PIXELS, ARCSEC AND PARSECS------------------###
-####################################################################
-
-# Changing from pixeles to kpc 
-def px_to_kpc(px,inst):
-
-    arcsec = px * inst 
-    kpc = arcsec_to_kpc(arcsec)
-
-    return round_number(kpc,3)
-
-def kpc_to_px(kpc,inst):
-    
-    arcsec = kpc_to_arcsec(kpc)
-    px = arcsec / inst 
-    
-    return round_number(px,3)
-
-def arcsec_to_kpc(arcsec):
-    
-    kpc = arcsec * 0.12
-    
-    return round_number(kpc,3)
-
-def kpc_to_arcsec(kpc):
-    
-    arcsec = kpc / (0.12)
-    
-    return round_number(arcsec,3)
+DEFAULT_COSMOLOGY = Cosmology()
+"""H0 = 70 km/s/Mpc, Ωm = 0.3, as in the 2025 code; the exact values are still to be decided."""
 
 
-###------------------REDSHIFT AND WAVELENGHT------------------###
-#################################################################
-
-# Transforming the redshift into wavelength
-def RtW(z,filter_wl):
-
-    wavelength = (filter_wl)/(1+z)
-    
-    np.seterr(divide = 'ignore') 
-    np.seterr(invalid = 'ignore')
-    
-    return round_number(wavelength,2)
-
-# Transforming the wavelength into redshift
-def WtR(wl,filter_wl):
-    
-    redshift = ((filter_wl)/wl) - 1 
-
-    np.seterr(divide = 'ignore') 
-    np.seterr(invalid = 'ignore')
-    
-    return round_number(redshift,2)
+@cache
+def _model(cosmology: Cosmology) -> FlatLambdaCDM:
+    return FlatLambdaCDM(H0=cosmology.h0, Om0=cosmology.omega_m)
 
 
-# This scripts avoids the 0 kpc galaxy radius at z=0
-def zlocal_correction(galaxy):
+def kpc_per_arcsec(z: float, cosmology: Cosmology = DEFAULT_COSMOLOGY) -> float:
+    """Proper physical size of one arcsec at redshift ``z`` (angular-diameter distance).
 
-    # Dictionary to store the z=0 kpc/'' factor correction
-    zlocal_dict = {'ESO498G05':0.192,
-                    'IC719':0.006114, # z = 0.006114
-                    'IC2051':0.125, 
-                    'M84':0.003392, # z = 0.003392
-                    'NGC0289':0.096,
-                    'NGC307':0.250,
-                    'NGC788':0.266,
-                    'NGC1309':0.140,
-                    'NGC1440':0.105,
-                    'NGC1553':0.075,
-                    'NGC3393':0.285,
-                    'NGC3783':0.226,
-                    'NGC4418':0.174,
-                    'NGC5806':0.110,
-                    'NGC6958':0.176
-                    }
-                    
-    return zlocal_dict[galaxy]
+    Raises:
+        ValueError: if ``z <= 0`` (the scale is 0 at z = 0; use the local redshift).
+    """
+    if not z > 0:
+        raise ValueError(f"the kpc scale needs z > 0, got {z}")
+    return float(1 / _model(cosmology).arcsec_per_kpc_proper(z).to_value(u.arcsec / u.kpc))
 
 
-def cosmological_scale(z):
-    
-    cosmo_model = FlatLambdaCDM(H0=69.6, Om0=0.286) # https://www.astro.ucla.edu/~wright/CosmoCalc.html
-    cosmo_scale = 1./cosmo_model.arcsec_per_kpc_proper(z)
-    
-    return cosmo_scale.value
+def velocity_to_redshift(cz_km_s: float) -> float:
+    """Redshift of a recession velocity ``cz`` (km/s), ``z = cz / c`` as NED quotes it."""
+    return cz_km_s / SPEED_OF_LIGHT_KM_S
 
 
-def z_counts_dimming(zsim,zlocal_counts):
-    
-    zsim_counts = zlocal_counts * z_dimming_factor(zsim)
-    
-    return zsim_counts
+def scale_redshift(z_frame: float, z_local: float, resampled: bool) -> float:
+    """Redshift whose scale applies to a frame.
 
-def z_diff_counts(zori,ori_counts,zsim):
-    
-    z_diff_counts = ori_counts * z_dimming_factor(zsim) / z_dimming_factor(zori)
-    
-    return 
+    Args:
+        z_frame: redshift the frame simulates.
+        z_local: the galaxy's own redshift.
+        resampled: whether the frame was resampled to its apparent size at ``z_frame``.
 
-def z_dimming_factor(z):
-    
-    return (1+z)**(-4)
+    Returns:
+        ``z_local`` at native resolution or at ``z_frame == 0``; ``z_frame`` otherwise.
+
+    Raises:
+        ValueError: if ``z_local <= 0`` or ``z_frame < 0``.
+    """
+    if not z_local > 0:
+        raise ValueError(f"the local redshift must be positive, got {z_local}")
+    if z_frame < 0:
+        raise ValueError(f"the frame redshift must be >= 0, got {z_frame}")
+    if not resampled or z_frame == 0:
+        return z_local
+    return z_frame

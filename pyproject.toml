@@ -1,32 +1,97 @@
 [build-system]
-requires = ["setuptools>=61.0"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
 
 [project]
 name = "cmod"
-description = "Analysis pipeline for the CMOD effect based on Papaderos et al. (2023)."
-version = "0.1.0"
-authors = [
-    {name = "Víctor Alonso Rodríguez", email = "victoralonsorodriguez61@gmail.com"}
-]
+dynamic = ["version"]
+description = "Morphological analysis of the CMOD effect (Papaderos et al. 2023) on simulated high-z cubes."
 readme = "README.md"
-requires-python = ">=3.10"
-dependencies = [
-    "numpy",
-    "pandas",
-    "scipy",
-    "matplotlib",
-    "astropy",
-    "photutils"
+license = { file = "LICENSE.md" }
+authors = [{ name = "Víctor Alonso Rodríguez" }]
+requires-python = ">=3.12"
+keywords = ["cmod", "galaxy", "morphology", "sersic", "galfit", "imfit"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Scientific/Engineering :: Astronomy",
 ]
-keywords = ["cmod",
-            "galaxy",
-            "redshift",
-            "morphological"]
+dependencies = [
+    "astropy>=6.0",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "photutils>=3.1",
+    "pyarrow>=18",
+    "pydantic>=2.6",
+    "pyyaml>=6.0",
+    "rich>=13",
+    "scipy>=1.11",
+]
+
+[project.scripts]
+cmod = "cmod.cli:main"
 
 [project.urls]
 repository = "https://github.com/victoralonsorodriguez/CMOD"
 issues = "https://github.com/victoralonsorodriguez/CMOD/issues"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[dependency-groups]
+dev = [
+    "mypy>=1.10",
+    "pre-commit>=3.7",
+    "pytest>=8.2",
+    "pytest-cov>=5.0",
+    "ruff>=0.5",
+    "types-pyyaml",
+]
+
+[tool.hatch.version]
+source = "vcs"
+
+# Only version tags (v1.2.0, v2.0.0, ...) set the version; milestone tags such as
+# v2-stage-a are ignored instead of breaking the build.
+[tool.hatch.version.raw-options]
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*.[0-9]*"]
+
+[tool.hatch.build.hooks.vcs]
+version-file = "src/cmod/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cmod"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["legacy"]
+
+[tool.ruff.lint]
+select = ["E", "F", "G", "I", "B", "UP", "NPY", "SIM", "PTH", "T20", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src", "tests", "scripts"]
+mypy_path = "scripts"
+exclude = ["^legacy/"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = true
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]
+addopts = "-ra --strict-markers"
+markers = [
+    "galfit: needs the GALFIT binary on PATH (skipped otherwise)",
+    "imfit: needs the imfit binary on PATH (skipped otherwise)",
+    "oracle: needs the legacy reference runs under data/ (skipped otherwise)",
+    "slow: takes more than a few seconds",
+]
+
+[tool.coverage.run]
+source = ["cmod"]
+omit = ["src/cmod/_version.py"]

@@ -1,178 +1,111 @@
+"""Photometric conversions between surface brightness, counts and magnitudes.
+
+All functions are pure: arrays in, arrays out, no I/O.
+
+Conventions (as in the 2025 code, ``legacy/master_2025/py_convert_functions.py``):
+
+- Input cubes are surface brightness ``mu`` in mag/arcsec^2.
+- Counts per pixel follow ``mu = -2.5 log10(counts) + 2.5 log10(pixel_scale^2) + zeropoint``.
+- Padding pixels (outside the Voronoi footprint) are a constant value in the input cubes.
+
+Numerics: the 2025 code ran with NumPy < 2, where a ``float32`` array combined with
+``float64`` scalars stays ``float32``. NumPy >= 2 (NEP 50) promotes such expressions to
+``float64``. To reproduce the 2025 counts bit for bit under any NumPy version, the conversions
+cast the scalar constants to the dtype of the input array and keep the same operation order.
+"""
+
+from __future__ import annotations
+
 import numpy as np
-from astropy.io import fits
+from numpy.typing import NDArray
 
-from .io import open_fits
-from .utils import round_number
+__all__ = [
+    "counts_to_magnitude",
+    "padding_mask",
+    "remove_padding",
+    "surface_brightness_to_counts",
+]
 
-###------------------MAGNITUDES AND COUNTS------------------###
-###############################################################
-
-def fits_mag_to_counts(data = None,
-                       fits_input_path = None,
-                       fits_output_path = '.',
-                       const = (0.1,20),
-                       remove_padding = False,
-                       padding_value=np.nan):
-    
-    if data == None and fits_input_path != None:
-        hdr_mag,data_mag,fits_mag_name = open_fits(fits_input_path)
-    elif data != None:
-        data_mag = data
-    else:
-        print('Data is requiered to convert magnitudes into counts')
-
-    # Flux from magnitudes to counts
-    fits_flux_img = 10**((data_mag - 2.5*np.log10(const[0]**2)-const[1])/-2.5)
-    
-    # Deleting the padding 
-    if remove_padding == True:
-        padding = fits_flux_img == fits_flux_img[0,0]
-        fits_flux_img[padding] = padding_value
-    
-    # Expoting the new fits
-    if 'mag' in fits_mag_name:
-        fits_flux_name = fits_mag_name.replace('mag', 'counts')+'.fits'
-    else:
-        fits_flux_name = f'{fits_mag_name}_counts.fits'
-
-    fits_flux_path = f'{fits_output_path}/{fits_flux_name}'
-    fits.writeto(f'{fits_flux_path}', fits_flux_img, header=hdr_mag, overwrite=True)
-    
-    return fits_flux_path
+FloatArray = NDArray[np.floating]
 
 
-
-def fits_counts_to_mag(data = None,
-                       fits_input_path = None,
-                       fits_output_path = '.',
-                       const = (0.1,20),
-                       remove_padding = False,
-                       padding_value=np.nan):
-    
-    if data == None and fits_input_path != None:
-        hdr_flux,data_flux,fits_flux_name = open_fits(fits_input_path)
-    elif data != None:  
-        data_flux = data
-    else:
-        print('Data is requiered to convert magnitudes into counts')
-
-    # Flux from counts to mag/arcsec^2
-    data_flux[data_flux<=0] = 1
-    fits_mag_img = -2.5*np.log10(data_flux) + 2.5 * np.log10(const[0]**2) + const[1]
-    
-    # Deleting the padding 
-    if remove_padding == True:
-        padding = fits_mag_img == fits_mag_img[0,0]
-        fits_mag_img[padding] = padding_value
-    
-    # Expoting the new fits in mag
-    if 'counts' in fits_flux_name:
-        fits_flux_name = fits_flux_name.replace('counts', 'mag')+'.fits'
-    else:
-        fits_flux_name = f'{fits_flux_name}_mag.fits'
-        
-    fits_mag_path = f'{fits_output_path}/{fits_flux_name}'
-    fits.writeto(f'{fits_mag_path}', fits_mag_img, header=hdr_flux, overwrite=True)
-    
-    return fits_mag_path  
+def _validate_pixel_scale(pixel_scale: float) -> None:
+    if not np.isfinite(pixel_scale) or pixel_scale <= 0:
+        raise ValueError(f"pixel_scale must be a positive finite number, got {pixel_scale}")
 
 
-def values_counts_to_mag(val_counts,const = (0.1,20)):
-    
-    if isinstance(val_counts, (list,np.ndarray)):
-        
-        val_counts[val_counts<=0]=1
-        val_mag = -2.5*np.log10(val_counts) + const[1]
-        
-        return round_number(val_mag,2)
-        
-    elif isinstance(val_counts, (int, float, np.float32, np.float64)) and (val_counts<=0 or np.isnan(val_counts)):
+def surface_brightness_to_counts(
+    mu: FloatArray, pixel_scale: float, zeropoint: float
+) -> FloatArray:
+    """Convert surface brightness (mag/arcsec^2) to counts per pixel.
 
-        val_counts = 1
-        val_mag = -2.5*np.log10(val_counts) + const[1]
-        
-        return round_number(val_mag,2)
-    
-    elif isinstance(val_counts, (int, float, np.float32, np.float64)) and val_counts>0:
+    ``counts = 10 ** ((mu - 2.5 log10(pixel_scale^2) - zeropoint) / -2.5)``
 
-        val_mag = -2.5*np.log10(val_counts) + const[1]
-        
-        return round_number(val_mag,2)
-    
-    else:
-        print(val_counts)
-        print(np.isnan(val_counts))
-        print(type(val_counts))
-        print('No valid value')
+    Args:
+        mu: surface brightness image or cube, in mag/arcsec^2 (any floating dtype).
+        pixel_scale: pixel size in arcsec/pixel.
+        zeropoint: photometric zero point in mag.
 
-
-def values_mag_to_counts(val_mag,const):
-    
-    val_count = 10**((val_mag - 2.5*np.log10(const[0]**2)-const[1])/-2.5)
-    
-    return round_number(val_count,3)
+    Returns:
+        A new array of counts with the same shape and dtype as ``mu``.
+    """
+    _validate_pixel_scale(pixel_scale)
+    mu = np.asarray(mu)
+    if not np.issubdtype(mu.dtype, np.floating):
+        raise ValueError(f"mu must be a floating-point array, got dtype {mu.dtype}")
+    # Native byte order: FITS data are big-endian, and the result should not inherit that.
+    dtype = mu.dtype.newbyteorder("=")
+    cast = dtype.type
+    area_term = cast(2.5 * np.log10(pixel_scale**2))
+    exponent = (mu.astype(dtype, copy=False) - area_term - cast(zeropoint)) / cast(-2.5)
+    counts: FloatArray = np.power(cast(10), exponent)
+    return counts
 
 
-def filter_wl_dict():
-    
-    # The names of the filter systems in alphabetic order
-    filter_system_names = ['Euclid','JWST','Hubble','Johnson_UVRIJHK']
-    filter_system_corrected_names = ['Euclid','JWST','HST','SDSS']
-    
-    # Dictionary with the corresponding wavelength of each filter
-    # http://svo2.cab.inta-csic.es/theory/fps/
-    filter_wavelenght_dict = {'EucHab':14971.70, 'EucJab':11522.58 , 'EucVISab':4970.77,
-                'EucYab':9381.52,
-                'F070W':7039.12, 'F090W':9021.53, 'F115W':11542.61, 
-                'F140M':14053.23, 'F150W':15007.44, 'F162M':16272.47, 
-                'F182M':18451.67, 'F200W':19886.48, 'F210M':20954.51, 
-                'F277W':27617.40, 'F356W':35683.62, 'F444W':44043.15,
-                'Hve':16396.38, 'Ive':8657.44, 'Jve':12317.30, 'Kve':21735.85,
-                'Rve':6819.05, 'Uve':3511.89, 'Vve':5501.40,
-                'HSTF300W':2984.47, 'HSTF435W':4323.09, 'HSTF450W':4556.22,
-                'HSTF475W':4775.73, 'HSTF555W':5355.74, 'HSTF569W':5644.08, 
-                'HSTF606W':5887.08, 'HSTF791W':7875.56, 
-                'HSTF814W':8039.03}
-    
-    # Dictionary with the correct name to plot for each filter
-    filter_names_dict = {'EucHab':'HE', 'EucJab':'JE' , 'EucVISab':'IE',
-                'EucYab':'YE',
-                'F070W':'F070W', 'F090W':'F090W', 'F115W':'F115W', 
-                'F140M':'F140M', 'F150W':'F150W', 'F162M':'F162M', 
-                'F182M':'F182M', 'F200W':'F200W', 'F210M':'F210M', 
-                'F277W':'F277W', 'F356W':'F356W', 'F444W':'F444W',
-                'Hve':'H', 'Ive':'I', 'Jve':'J', 'Kve':'K',
-                'Rve':'R', 'Uve':'U', 'Vve':'V',
-                'HSTF300W':'F300W', 'HSTF435W':'F435W', 'HSTF450W':'F450W',
-                'HSTF475W':'F475W', 'HSTF555W':'F555W', 'HSTF569W':'F569W', 
-                'HSTF606W':'F606W', 'HSTF791W':'F791W', 
-                'HSTF814W':'F814W'}
-                
-                
-    return filter_system_corrected_names,filter_wavelenght_dict,filter_names_dict
+def padding_mask(data: FloatArray) -> NDArray[np.bool_]:
+    """Pixels flagged as padding: those equal to the first pixel of the array.
+
+    The input cubes are padded with a constant value around the galaxy footprint, and their
+    first pixel is always padding. For a cube, the reference is the first pixel of the first
+    frame, so the same value is masked in every frame.
+
+    Note:
+        The 2025 code compares against ``data[0, 0]``, which for a cube is the whole first
+        row of the first frame (broadcast per column). That row is entirely padding in the
+        input cubes, so both definitions give the same mask; this one does not depend on it.
+        A genuine pixel with exactly the padding value would also be masked, as in 2025.
+    """
+    data = np.asarray(data)
+    if data.ndim not in (2, 3):
+        raise ValueError(f"expected an image or a cube (2 or 3 dimensions), got {data.ndim}")
+    mask: NDArray[np.bool_] = data == data.flat[0]
+    return mask
 
 
-def filter_pixel_scale_dict(filter_name):
-    
-    filter_pixel_scale_dict = {
-        # Euclid Filters
-        "EucHab": 0.3, "EucJab": 0.3, "EucYab": 0.3,
-        "EucVISab": 0.1,
-        # JWST NIRCam LW Filters
-        "F277W": 0.063, "F356W": 0.063, "F444W": 0.063,
-        # JWST NIRCam SW Filters
-        "F070W": 0.031, "F090W": 0.031, "F115W": 0.031, "F140M": 0.031,
-        "F150W": 0.031, "F162M": 0.031, "F182M": 0.031, "F200W": 0.031,
-        "F210M": 0.031,
-        # HST WFC3/UVIS Filters (using your values)
-        "HSTF475W": 0.04, "HSTF555W": 0.04, "HSTF606W": 0.04, "HSTF814W": 0.04,
-        # HST WFPC2 Filters (using your values)
-        "HSTF300W": 0.0996, "HSTF450W": 0.0996, "HSTF569W": 0.0996, "HSTF791W": 0.0996,
-        # HST Specific Filter (using your value)
-        "HSTF435W": 0.025,
-        # Johnson/Vega Filters (using your value)
-        "Rve": 0.396, "Ive": 0.396, "Uve": 0.396, "Hve": 0.396,
-        "Jve": 0.396, "Kve": 0.396, "Vve": 0.396
-    }
-    
-    return filter_pixel_scale_dict[filter_name]
+def remove_padding(data: FloatArray, fill_value: float) -> FloatArray:
+    """Return a copy of ``data`` with the padding pixels set to ``fill_value``.
+
+    Each fitting backend expects a different fill value (the 2025 code uses NaN for GALFIT
+    and 0 for IMFIT); the caller chooses it.
+    """
+    out = np.array(data, copy=True)
+    out[padding_mask(data)] = fill_value
+    result: FloatArray = out
+    return result
+
+
+def counts_to_magnitude(counts: float | np.floating, zeropoint: float) -> float:
+    """Total magnitude of a source with ``counts`` total counts.
+
+    ``mag = -2.5 log10(counts) + zeropoint``
+
+    Non-positive or NaN totals are treated as one count (magnitude = zero point), as in the
+    2025 code. The logarithm is taken in the precision of ``counts`` (a ``float32`` total
+    from ``np.nansum`` of a ``float32`` frame stays ``float32``) and the rest in ``float64``,
+    which is what NumPy < 2 did in 2025. The result is not rounded; the 2025 code rounds it to
+    2 decimals when writing the fit input, which is the job of that writer.
+    """
+    if not counts > 0:  # also catches NaN
+        counts = 1.0
+    log_counts = float(np.log10(counts))
+    return -2.5 * log_counts + float(zeropoint)

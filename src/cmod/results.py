@@ -1,350 +1,260 @@
+"""Results tables: one row per frame and analysis setup, one file per galaxy.
+
+Migrated from ``galfit_create_dataframe``/``imfit_create_dataframe`` in
+``legacy/master_2025/py_dataframe.py``. Differences from the 2025 CSVs, all on purpose:
+
+- one table per galaxy with every filter, program and stage, keys as columns (2025 wrote one
+  CSV per filter and program); the filter's photometric system and wavelength are columns;
+- GALFIT and IMFIT share the same columns (``magnitude`` is empty for IMFIT, ``i_e`` for
+  GALFIT; both ``axis_ratio`` and ``ellipticity`` are filled);
+- the position angle is folded into [-90, 90) for both programs (2025 stored IMFIT's as
+  ``PA - 180``, which matches only for PA > 90);
+- derived values are not rounded (2025 rounded arcsec and kpc to 3 decimals);
+- failed fits are rows with ``status = "failed"`` and their error message;
+- the analysis setup is in the rows: ``mode`` (original, medfilt, inout, medinout, as in the
+  bachelor thesis) and ``initial_conditions`` (isophotes or manual), so tables of different
+  runs can be put together;
+- each file carries its provenance (code version, commit, input sizes and dates).
+
+The kpc scale is an input of each row; :mod:`cmod.cosmology` says which redshift it comes
+from (the galaxy's local one at native resolution, as in stage A).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 
 import pandas as pd
-import numpy as np
-import re
+import pyarrow as pa
+import pyarrow.parquet as pq
 
-from astropy.io import fits
-from astropy.cosmology import FlatLambdaCDM
+from cmod import catalogs
+from cmod.fitting import FitResult
+from cmod.pipeline import CubeResult, FrameFit
+from cmod.provenance import provenance
 
-from .cosmology import zlocal_correction, cosmological_scale
-from .io import open_fits
-from .utils import round_number
+__all__ = [
+    "COLUMNS",
+    "KEYS",
+    "cube_frame",
+    "fold_pa",
+    "frame_row",
+    "merge",
+    "read_results",
+    "write_results",
+]
 
+PARAMETERS = ("x", "y", "magnitude", "i_e", "r_e", "n", "axis_ratio", "ellipticity", "pa_deg")
+"""Fitted parameters; each has a ``<name>_err`` column."""
 
+KEYS = ("galaxy", "filter", "program", "stage", "mode", "initial_conditions", "z")
+"""Columns that identify a row."""
 
-def galfit_init_dataframe():
-    
-    # creating the Pandas dataframe to store the information
-    df = pd.DataFrame(columns = ['z',
-                                 'X_cent', 
-                                 'X_cent_err', 
-                                 'Y_cent',
-                                 'Y_cent_err', 
-                                 'Mag','Mag_err',
-                                 'Eff_rad',
-                                 'Eff_rad_err',
-                                 'Eff_rad_arcsec',
-                                 'Eff_rad_arcsec_err',
-                                 'zscale',
-                                 'Eff_rad_kpc',
-                                 'Eff_rad_kpc_err',
-                                 'Ind','Ind_err',
-                                 'Ax_rat',
-                                 'Ax_rat_err',
-                                 'Pos_ang',
-                                 'Pos_ang_err',
-                                 'Chi2',
-                                 'Chi2nu'])
+COLUMNS = (
+    "galaxy", "filter", "system", "wavelength", "program", "stage", "mode",
+    "initial_conditions", "z", "status", "error",
+    *(c for p in PARAMETERS for c in (p, f"{p}_err")),
+    "r_e_arcsec", "r_e_arcsec_err", "kpc_per_arcsec", "r_e_kpc", "r_e_kpc_err",
+    "chi2", "chi2_nu", "suspect", "flags", "seconds",
+)  # fmt: skip
+"""Columns of a results table, in order (``wavelength`` in Å)."""
 
-    return df
+TEXT_COLUMNS = frozenset(
+    {
+        "galaxy",
+        "filter",
+        "system",
+        "program",
+        "stage",
+        "mode",
+        "initial_conditions",
+        "status",
+        "error",
+        "suspect",
+        "flags",
+    }
+)
+"""Columns holding text; all the others are floats."""
 
-"""
-def galfit_create_dataframe(df,galaxy_name,output_file_path,pxsc_zcal_const):
-    
-    print('Creating a dataframe to store results')
-    
-    hdr,img,frame_output_name = open_fits(output_file_path,dim=2)
-    
-    # find the redshif in the ouput file name
-    z = re.findall('z\d.\d\d',output_file_path)[0][1:]
-    
-    # output values from galfit and their errors
-    x_center = hdr['1_XC'].split(' ')[0]
-    x_center_err = hdr['1_XC'].split(' ')[2]
-    
-    y_center = hdr['1_YC'].split(' ')[0]
-    y_center_err = hdr['1_YC'].split(' ')[2]
-    
-    mag = hdr['1_MAG'].split(' ')[0]
-    mag_err = hdr['1_MAG'].split(' ')[2]
-
-    if '*' in mag:
-        mag = np.nan
-        mag_err = np.nan
-    
-    eff_rad = hdr['1_RE'].split(' ')[0]
-    eff_rad_err = hdr['1_RE'].split(' ')[2]
-
-    if '*' in eff_rad:
-        eff_rad = np.nan
-        eff_rad_err = np.nan
-    
-    # Effective radius in arcsec
-    eff_rad_arcsec = round_number(float(eff_rad) * pxsc_zcal_const[0],3)
-    eff_rad_arcsec_err = round_number(float(eff_rad_err) * pxsc_zcal_const[0],3)
-    
-    # Effective radius in kpc
-    #moving distances from kpc to arcsec
-    
-    if z != 0.0:
-        zscale = cosmological_scale(z)
-    else:
-        zlocal = zlocal_correction(galaxy_name)
-        zscale = cosmological_scale(zlocal)
-        
-    
-    
-    eff_rad_kpc = round_number(eff_rad_arcsec * zscale,3)
-    eff_rad_kpc_err = round_number(eff_rad_arcsec_err * zscale,3)
-
-    
-    ser_index = hdr['1_N'].split(' ')[0]
-    ser_index_err = hdr['1_N'].split(' ')[2]
+METADATA_KEY = b"cmod"
+NAN = math.nan
 
 
-    if '*' in ser_index:
-        ser_index = np.nan
-        ser_index_err = np.nan
-    
-    ax_rat = hdr['1_AR'].split(' ')[0]
-    ax_rat_err = hdr['1_AR'].split(' ')[2]
+def fold_pa(pa_deg: float) -> float:
+    """Position angle folded into [-90, 90) (orientations are defined modulo 180)."""
+    return (pa_deg + 90) % 180 - 90
 
-    if '*' in ax_rat:
-        ax_rat = np.nan
-        ax_rat_err = np.nan
-    
-    pos_ang = hdr['1_PA'].split(' ')[0]
-    pos_ang_err = hdr['1_PA'].split(' ')[2]
 
-    if '*' in pos_ang:
-        pos_ang = np.nan
-        pos_ang_err = np.nan
-    
-    chi2 = hdr['CHISQ']
-    chi2nu = hdr['CHI2NU']
-    
-    # adding all the values to a new column of the dataframe
-    df.loc[len(df)]=[z,x_center,x_center_err,y_center,y_center_err,mag,mag_err,eff_rad,eff_rad_err,eff_rad_arcsec,eff_rad_arcsec_err,zscale,eff_rad_kpc,eff_rad_kpc_err,ser_index,ser_index_err,ax_rat,ax_rat_err,pos_ang,pos_ang_err,chi2,chi2nu]
-    df = df.astype('float64')
-    
-    return df,y_center,x_center,mag,eff_rad,ser_index,ax_rat,pos_ang
+def _parameters(result: FitResult) -> dict[str, float]:
+    """Fitted values and errors, completing q/ellipticity and folding the PA."""
+    model, errors = result.model, result.errors
+    values: dict[str, float | None] = {p: getattr(model, p) for p in PARAMETERS}
+    errs: dict[str, float | None] = {p: errors.get(p) for p in PARAMETERS}
+    if values["axis_ratio"] is None and values["ellipticity"] is not None:
+        values["axis_ratio"] = 1 - values["ellipticity"]
+        errs["axis_ratio"] = errs["ellipticity"]
+    if values["ellipticity"] is None and values["axis_ratio"] is not None:
+        values["ellipticity"] = 1 - values["axis_ratio"]
+        errs["ellipticity"] = errs["axis_ratio"]
+    values["pa_deg"] = fold_pa(model.pa_deg)
+    row: dict[str, float] = {}
+    for p in PARAMETERS:
+        value, err = values[p], errs[p]
+        row[p] = NAN if value is None else float(value)
+        row[f"{p}_err"] = NAN if err is None else float(err)
+    return row
 
-"""
 
-def parse_galfit_param(header_string):
+def frame_row(
+    frame_fit: FrameFit,
+    galaxy: str,
+    filter_name: str,
+    program: str,
+    stage: str,
+    pixel_scale: float,
+    kpc_per_arcsec: float,
+    mode: str = "medinout",
+    initial_conditions: str = "isophotes",
+) -> dict[str, object]:
+    """One results row for one fitted (or failed) frame.
+
+    ``mode`` and ``initial_conditions`` describe the analysis setup (defaults: as in 2025).
+
+    Raises:
+        KeyError: if the filter is not in the catalogue (``cmod/data/filters.yaml``).
     """
-    Parses a Galfit header string ('value +/- error'),
-    removes asterisks if present, and converts to float.
-    Returns (np.nan, np.nan) if asterisks are found or conversion fails.
-    """
-    try:
-        parts = header_string.split() # Split by spaces: ['value', '+/-', 'error']
-        value_str = parts[0]
-        error_str = parts[2]
-
-        cleaned_value_str = value_str.strip('*')
-        cleaned_error_str = error_str.strip('*')
-
-        value_float = float(cleaned_value_str)
-        error_float = float(cleaned_error_str)
-
-        return value_float, error_float
-    
-    except (IndexError, ValueError, TypeError):
-        # If anything fails (unexpected format, cannot convert to float), return NaN
-        return np.nan, np.nan
-
-# --- Your modified main function --- #
-
-def galfit_create_dataframe(df, galaxy_name, output_file_path, pxsc_zcal_const):
-
-    print('Creating a dataframe to store results') # Keep simple prints, or consider using logging
-
-    hdr, img, frame_output_name = open_fits(output_file_path, dim=2)
-
-    # Find the redshift in the output file name
-    # Ensure z is float for calculations
-    try:
-        # Use raw string r'...' for regex patterns
-        z = float(re.findall(r'z(\d\.\d\d)', output_file_path)[0])
-    except (IndexError, ValueError):
-        z = np.nan # Handle case if z is not found or not convertible
-
-    # Use the helper function for all parameters
-    # Use hdr.get() with a default value in case the key is missing
-    x_center, x_center_err = parse_galfit_param(hdr.get('1_XC', '*nan* +/- *nan*'))
-    y_center, y_center_err = parse_galfit_param(hdr.get('1_YC', '*nan* +/- *nan*'))
-    mag, mag_err = parse_galfit_param(hdr.get('1_MAG', '*nan* +/- *nan*'))
-    eff_rad, eff_rad_err = parse_galfit_param(hdr.get('1_RE', '*nan* +/- *nan*'))
-    ser_index, ser_index_err = parse_galfit_param(hdr.get('1_N', '*nan* +/- *nan*'))
-    ax_rat, ax_rat_err = parse_galfit_param(hdr.get('1_AR', '*nan* +/- *nan*'))
-    pos_ang, pos_ang_err = parse_galfit_param(hdr.get('1_PA', '*nan* +/- *nan*'))
-
-    # Calculate derived values (ensure round_number handles NaNs or check before calling)
-    if not np.isnan(eff_rad):
-        eff_rad_arcsec = round_number(eff_rad * pxsc_zcal_const[0], 3)
-        eff_rad_arcsec_err = round_number(eff_rad_err * pxsc_zcal_const[0], 3)
-
-        # Calculate zscale (ensure cosmological_scale/zlocal_correction return float!)
-        if z != 0.0 and not np.isnan(z):
-             zscale = cosmological_scale(z)
-        elif not np.isnan(z): # Implies z == 0.0
-             zlocal = zlocal_correction(galaxy_name) # Assumes this returns an effective z > 0
-             zscale = cosmological_scale(zlocal)
-        else: # If z is NaN
-             zscale = np.nan
-
-        if not np.isnan(zscale):
-             eff_rad_kpc = round_number(eff_rad_arcsec * zscale, 3)
-             eff_rad_kpc_err = round_number(eff_rad_arcsec_err * zscale, 3)
-        else:
-             eff_rad_kpc = np.nan
-             eff_rad_kpc_err = np.nan
-
-    else: # If eff_rad is NaN
-        eff_rad_arcsec = np.nan
-        eff_rad_arcsec_err = np.nan
-        eff_rad_kpc = np.nan
-        eff_rad_kpc_err = np.nan
-        zscale = np.nan # zscale is only used for eff_rad_kpc
-
-    # Try reading Chi^2, converting to float if possible
-    try:
-        chi2 = float(hdr.get('CHISQ', np.nan))
-        chi2nu = float(hdr.get('CHI2NU', np.nan))
-    except (ValueError, TypeError):
-        chi2 = np.nan
-        chi2nu = np.nan
-
-    # Adding all the values (now mostly floats or NaNs) to the dataframe
-    df.loc[len(df)] = [z, x_center, x_center_err, y_center, y_center_err, mag, mag_err,
-                       eff_rad, eff_rad_err, eff_rad_arcsec, eff_rad_arcsec_err,
-                       zscale, eff_rad_kpc, eff_rad_kpc_err, ser_index, ser_index_err,
-                       ax_rat, ax_rat_err, pos_ang, pos_ang_err, chi2, chi2nu]
-
-    return df, y_center, x_center, mag, eff_rad, ser_index, ax_rat, pos_ang
-
-
-def imfit_init_dataframe():
-    
-    # creating the Pandas dataframe to store the information
-    df = pd.DataFrame(columns = ['z',
-                                 'X_cent', 
-                                 'X_cent_err', 
-                                 'Y_cent',
-                                 'Y_cent_err', 
-                                 'I_e','I_e_err',
-                                 'Eff_rad',
-                                 'Eff_rad_err',
-                                 'Eff_rad_arcsec',
-                                 'Eff_rad_arcsec_err',
-                                 'kpc_per_arcsec',
-                                 'Eff_rad_kpc',
-                                 'Eff_rad_kpc_err',
-                                 'Ind','Ind_err',
-                                 'Ax_rat',
-                                 'Ax_rat_err',
-                                 'Pos_ang',
-                                 'Pos_ang_err',
-                                 'Chi2',
-                                 'Chi2nu'])
-
-    return df
-
-
-def imfit_create_dataframe(df,galaxy_name,redshift,param_file,pxsc_zcal_const):
-
-    datos = {}
-
-    with open(param_file, "r") as f:
-        for linea in f:
-            # Buscar valores clave como Best-fit, AIC, BIC...
-            match = re.search(r"^\#\s+(Best-fit value|Reduced value|AIC|BIC):\s+([\d\.]+)", linea)
-            if match:
-                datos[match.group(1)] = float(match.group(2))
-            
-            # Buscar parámetros con valores y errores
-            match = re.search(r"^(\S+)\s+([\d\.]+)\s+# \+/- ([\d\.]+)", linea)
-            if match:
-                datos[match.group(1)] = (float(match.group(2)), float(match.group(3)))  # (valor, error)
-                
-                
-    # find the redshif in the ouput file name
-    z = redshift
-    
-    # output values from galfit and their errors
-    x_center = datos['X0'][0]
-    x_center_err = datos['X0'][1]
-    
-    y_center =  datos['Y0'][0]
-    y_center_err = datos['Y0'][1]
-    
-    #mag = hdr['1_MAG'].split(' ')[0]
-    #mag_err = hdr['1_MAG'].split(' ')[2]
-    
-    if 'I_e' in datos.keys():
-        I_e = datos['I_e'][0]
-        I_e_err = datos['I_e'][1]
+    info = catalogs.filter_info(filter_name)
+    row: dict[str, object] = {
+        "galaxy": galaxy,
+        "filter": filter_name,
+        "system": info.system,
+        "wavelength": info.wavelength,
+        "program": program,
+        "stage": stage,
+        "mode": mode,
+        "initial_conditions": initial_conditions,
+        "z": frame_fit.z,
+        "status": frame_fit.status,
+        "error": frame_fit.error or "",
+        "seconds": frame_fit.seconds,
+    }
+    if frame_fit.result is None:
+        row.update({c: NAN for p in PARAMETERS for c in (p, f"{p}_err")})
+        row.update({"chi2": NAN, "chi2_nu": NAN, "suspect": "", "flags": ""})
     else:
-        I_e = np.nan
-        I_e_err = np.nan
-        
-    
-    eff_rad = datos['r_e'][0]
-    eff_rad_err = datos['r_e'][1]
+        row.update(_parameters(frame_fit.result))
+        row.update(
+            {
+                "chi2": frame_fit.result.chi2,
+                "chi2_nu": frame_fit.result.chi2_nu,
+                "suspect": ",".join(sorted(frame_fit.result.suspect)),
+                "flags": " ".join(frame_fit.result.flags),
+            }
+        )
+    r_e, r_e_err = float(row["r_e"]), float(row["r_e_err"])  # type: ignore[arg-type]
+    row["r_e_arcsec"] = r_e * pixel_scale
+    row["r_e_arcsec_err"] = r_e_err * pixel_scale
+    row["kpc_per_arcsec"] = kpc_per_arcsec
+    row["r_e_kpc"] = r_e * pixel_scale * kpc_per_arcsec
+    row["r_e_kpc_err"] = r_e_err * pixel_scale * kpc_per_arcsec
+    return row
 
-    #if '*' in eff_rad:
-    #    eff_rad = np.nan
-    #    eff_rad_err = np.nan
-    
-    # Effective radius in arcsec
-    eff_rad_arcsec = round_number(float(eff_rad) * pxsc_zcal_const[0],3)
-    eff_rad_arcsec_err = round_number(float(eff_rad_err) * pxsc_zcal_const[0],3)
-    
-    # Effective radius in kpc
-    #moving distances from kpc to arcsec
-    cosmo = FlatLambdaCDM(H0=70, Om0=0.3)
-    kpc_per_arcsec = 1./cosmo.arcsec_per_kpc_proper(z)
-    
-    # Extract the unit to create a Quantity inside the if
-    kpc_unit = kpc_per_arcsec.unit
 
-    #eff_rad_kpc = eff_rad_arcsec * kpc_per_arcsec.value    
-    #eff_rad_kpc_err = eff_rad_arcsec_err * kpc_per_arcsec.value
-    
-    #if z == '0.00':
-        
-    # Obtaining a Quantity
-    kpc_per_arcsec = zlocal_correction(galaxy_name)*kpc_unit
-    
-    eff_rad_kpc = round_number(eff_rad_arcsec * kpc_per_arcsec.value,3)
-    eff_rad_kpc_err = round_number(eff_rad_arcsec_err * kpc_per_arcsec.value,3)
+def _frame(rows: Sequence[Mapping[str, object]]) -> pd.DataFrame:
+    df = pd.DataFrame(list(rows), columns=list(COLUMNS))
+    dtypes = {c: (object if c in TEXT_COLUMNS else "float64") for c in COLUMNS}
+    return df.astype(dtypes)
 
-    ser_index = datos['n'][0]
-    ser_index_err = datos['n'][1]
 
-    #if '*' in ser_index:
-    #    ser_index = np.nan
-    #    ser_index_err = np.nan
-        
-    ell = datos['ell'][0]
-    ell_err =  datos['ell'][1]
-    
-    ax_rat = round_number(1-ell,3)
-    ax_rat_err = ell_err
+def cube_frame(
+    result: CubeResult, galaxy: str, filter_name: str, pixel_scale: float, kpc_per_arcsec: float
+) -> pd.DataFrame:
+    """Results of one cube, one row per frame, sorted by z."""
+    setup = result.settings
+    rows = [
+        frame_row(
+            f,
+            galaxy,
+            filter_name,
+            result.backend,
+            result.stage,
+            pixel_scale,
+            kpc_per_arcsec,
+            mode=setup.mode,
+            initial_conditions=setup.initial_conditions,
+        )
+        for f in sorted(result.fits, key=lambda f: f.z)
+    ]
+    return _frame(rows)
 
-    #if '*' in ax_rat:
-    #    ax_rat = np.nan
-    #    ax_rat_err = np.nan
-    
-    pos_ang = datos['PA'][0]
-    pos_ang_err = datos['PA'][1]
 
-    #if '*' in pos_ang:
-    #    pos_ang = np.nan
-    #    pos_ang_err = np.nan
-    
-    chi2 = datos['Best-fit value']
-    chi2nu = datos['Reduced value']
-    
-    # adding all the values to a new column of the dataframe
-    df.loc[len(df)]=([z,x_center,x_center_err,y_center,y_center_err,I_e,I_e_err,
-                      eff_rad,eff_rad_err,eff_rad_arcsec,eff_rad_arcsec_err,
-                      kpc_per_arcsec.value,eff_rad_kpc,eff_rad_kpc_err,
-                      ser_index,ser_index_err,
-                       ax_rat,ax_rat_err,round_number(pos_ang-180,3),pos_ang_err,
-                      chi2,chi2nu])
-    df = df.astype('float64')
-    
-    return df,y_center,x_center,I_e,eff_rad,ser_index,ell,pos_ang
+def merge(frames: Iterable[pd.DataFrame]) -> pd.DataFrame:
+    """Concatenate cube tables, sorted by the key columns."""
+    parts = list(frames)
+    if not parts:
+        return _frame([])
+    if any(list(part.columns) != list(COLUMNS) for part in parts):
+        raise ValueError("not CMOD results tables (columns differ)")
+    df = pd.concat(parts, ignore_index=True)
+    return df.sort_values(list(KEYS), ignore_index=True)
 
+
+def write_results(
+    df: pd.DataFrame,
+    out_dir: Path,
+    inputs: Mapping[str, Sequence[Path]],
+    csv: bool = False,
+) -> list[Path]:
+    """Write one ``<galaxy>.parquet`` per galaxy in ``out_dir`` (and ``.csv`` if asked).
+
+    Args:
+        df: results of one or more galaxies.
+        out_dir: output directory (created if needed).
+        inputs: input cubes of each galaxy; their size and date go into the file metadata,
+            with the code version and commit (see :func:`cmod.provenance.provenance`).
+        csv: also write a CSV next to each parquet file.
+
+    Raises:
+        FileExistsError: if an output file exists (results are never overwritten).
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for galaxy, part in df.groupby("galaxy", sort=True):
+        name = str(galaxy)
+        paths = [out_dir / f"{name}.parquet"] + ([out_dir / f"{name}.csv"] if csv else [])
+        if existing := [p for p in paths if p.exists()]:
+            raise FileExistsError(f"results already exist: {existing}")
+        part = part.sort_values(list(KEYS), ignore_index=True)
+        arrow = pa.Table.from_pandas(part, preserve_index=False)
+        meta = json.dumps(provenance(list(inputs.get(name, []))), default=str)
+        arrow = arrow.replace_schema_metadata({**(arrow.schema.metadata or {}), METADATA_KEY: meta})
+        pq.write_table(arrow, paths[0])
+        if csv:
+            part.to_csv(paths[1], index=False)
+        written += paths
+    return written
+
+
+def read_results(path: Path) -> pd.DataFrame:
+    """Read one ``<galaxy>.parquet`` or every one in a directory, as one table.
+
+    The provenance of each file is in ``df.attrs["provenance"]`` (file stem -> metadata).
+    """
+    files = sorted(path.glob("*.parquet")) if path.is_dir() else [path]
+    if not files:
+        raise FileNotFoundError(f"no results (*.parquet) in {path}")
+    frames, meta = [], {}
+    for file in files:
+        arrow = pq.read_table(file)
+        df = arrow.to_pandas()
+        if missing := [c for c in COLUMNS if c not in df.columns]:
+            raise ValueError(f"{file} is not a CMOD results table (missing {missing})")
+        raw = (arrow.schema.metadata or {}).get(METADATA_KEY)
+        meta[file.stem] = json.loads(raw) if raw else {}
+        frames.append(df[list(COLUMNS)])
+    result = merge(frames)
+    result.attrs["provenance"] = meta
+    return result

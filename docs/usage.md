@@ -1,0 +1,163 @@
+# Using CMOD
+
+## Install
+
+Requirements: [uv](https://docs.astral.sh/uv/), and GALFIT (3.0.5) and/or imfit (1.9.0) on
+`PATH` for the fits.
+
+```bash
+uv sync                      # environment from uv.lock, installs the `cmod` command
+uv run cmod --version
+```
+
+## Input cubes
+
+One directory per galaxy under the input directory (default `data/raw/muse`), named as in the
+galaxy catalogue (`src/cmod/data/galaxies.yaml`, e.g. `M84`, `NGC1309`):
+
+```
+data/raw/muse/M84/m84_VBIN018_SL_zSimJ_F150W.fits
+data/raw/muse/M84/m84_VBIN018_SL_zSimJ_EucVISab.fits
+...
+```
+
+A cube is any `*_zSimJ_<FILTER>.fits` whose filter is in the filter catalogue
+(`src/cmod/data/filters.yaml`); other files in the folder are ignored. Each cube holds one
+frame per simulated redshift, in mag/arcsec², with the redshift step in the header keyword
+`CDELT3` (frame k is at z = k · CDELT3). Pixels equal to the first pixel of a frame are padding
+(outside the Voronoi footprint).
+
+## Running
+
+```bash
+uv run cmod run configs/runs/m84_validation.yaml
+uv run cmod run --galaxies M84 --filters F150W --programs galfit --max-frames 3 --name quick
+uv run cmod run configs/runs/m84_validation.yaml --workers 2 --set ellipse.sma=40
+uv run cmod run --galaxies M84 --dry-run       # list what would run, run nothing
+```
+
+Each run creates a new directory `runs/<YYYYmmdd_HHMMSS>_<name>/` (see
+[outputs.md](outputs.md)); runs are never overwritten. The console and `cmod.log` show the
+progress of the run (INFO): the start of every cube with its z=0 initial model, a line every
+25 frames, failed fits and the outcome of every cube. On a terminal the console shows instead
+live progress bars (one per running cube, with its last z, and one for every frame of the run,
+with the time left) under the log messages; when the output is redirected to a file it stays
+plain text. The frame by frame detail of each cube
+(every command, fitted model and time, library warnings) is in
+`logs/<galaxy>_<filter>_<program>.log` (DEBUG). `-v` shows the debug output and the library
+warnings on the console too.
+
+Every selected cube is fitted with every selected program. Cubes run in parallel with
+`--workers N` (one process per cube); the frames of a cube are fitted in order.
+
+Three analysis options are independent of each other:
+
+| Option | Default | Alternative |
+| --- | --- | --- |
+| `median_kernel` | `3`: 3×3 median filter on every frame | `null`: no filter |
+| `inout` | `true`: each frame starts from the best fit of the previous one | `false`: every frame starts from the z = 0 initial conditions |
+| `initial_conditions` | `isophotes`: computed from the z = 0 isophotes | `catalog`: the hand-set values of the galaxy (`manual_initial` in `galaxies.yaml`) |
+
+The first two give the four modes of the bachelor thesis, recorded in the `mode` column of the
+results:
+
+| | `inout: false` | `inout: true` |
+| --- | --- | --- |
+| `median_kernel: null` | `original` | `inout` |
+| `median_kernel: 3` | `medfilt` | `medinout` (default) |
+
+```bash
+uv run cmod run run.yaml --set inout=false --set median_kernel=null   # original
+uv run cmod run run.yaml --set initial_conditions=catalog
+```
+
+A fit that fails stays in the results with `status = failed` and its error, and the chain goes
+on from the last good start. A cube that cannot be processed at all (unreadable file, no
+initial conditions) is recorded in the manifest and the other cubes go on.
+
+Exit status: `0` every cube processed, `1` some cube failed, `2` invalid configuration or
+missing input, `130` interrupted (Ctrl-C).
+
+## Configuration
+
+Settings are layered, each layer overriding the previous one:
+
+1. the defaults (`cmod.config.RunConfig`; they reproduce the 2025 runs);
+2. the YAML files given on the command line, in order;
+3. `--set KEY=VALUE` options (dotted keys for nested settings, values read as YAML);
+4. the shortcut options (`--name`, `--galaxies`, `--filters`, `--programs`, `--max-frames`,
+   `--workers`, `--raw-dir`, `--runs-dir`, `--csv`, `--keep-workdirs`).
+
+A run file lists only what changes:
+
+```yaml
+# configs/runs/m84_validation.yaml
+name: m84_validation
+galaxies: [M84]
+filters: [F150W, EucVISab]
+programs: [galfit, imfit]
+workers: 4
+csv: true
+```
+
+```bash
+uv run cmod config configs/runs/m84_validation.yaml   # resolved configuration
+uv run cmod config --defaults                          # every default
+```
+
+An unknown key, a typo or an invalid value is an error before anything runs. Relative paths
+are relative to the current directory. The resolved configuration is saved in every run
+(`config.yaml`), so `cmod run runs/<run>/config.yaml` repeats a run.
+
+`configs/defaults.yaml` is a generated copy of the defaults, for reference
+(`uv run cmod config --defaults > configs/defaults.yaml`; a test checks it is up to date).
+
+### Settings
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | `run` | suffix of the run directory |
+| `raw_dir`, `runs_dir` | `data/raw/muse`, `runs` | input and output directories |
+| `galaxies`, `filters` | `all` | lists of names, or `all` (every galaxy / filter present) |
+| `programs` | `[galfit, imfit]` | fitting programs |
+| `stage` | `A` | CMOD stage (only A exists: chromatic effect, native resolution) |
+| `max_frames` | `null` | fit only the first N frames |
+| `workers` | `1` | cubes fitted in parallel |
+| `csv` | `false` | also write the results as CSV |
+| `keep_workdirs` | `false` | keep every fit directory (by default only failed ones) |
+| `pixel_scale`, `zeropoint` | `0.2`, `25.0` | arcsec/pixel and zero point of the input cubes |
+| `median_kernel` | `3` | median-filter window (odd), `null` for no filter |
+| `inout` | `true` | start each frame from the previous best fit (`false`: from the z = 0 start) |
+| `initial_conditions` | `isophotes` | z = 0 start from the isophotes, or `catalog` (hand-set values) |
+| `crop_factor` | `10` | the centre is the brightest pixel of the central `1/crop_factor` |
+| `ellipse` | 2025 values | isophote fit (`sma`, `eps`, `initial_pa_deg`, `step`, …) |
+| `profile` | 2025 values | Sérsic + exponential profile fit for the initial conditions |
+| `psf` | Moffat 2025 | `{fwhm, beta}` (pixels) for a Moffat, or `{path: file.fits}` |
+| `galfit` | 2025 values | `constraints`, `timeout` (s per fit), `executable` |
+| `imfit` | 2025 values | `gain`, `readnoise`, `sky`, `first_limits`, `inout_limits`, `timeout`, `executable` |
+| `redshift_frame` | `cmb` | local redshift used for the kpc scale: `heliocentric` or `cmb` |
+| `cosmology` | `{h0: 70, omega_m: 0.3}` | flat ΛCDM for the kpc scale |
+
+Some defaults are under review (PSF, IMFIT noise settings, cosmology, redshift frame); see
+[physics_backlog.md](physics_backlog.md). Changing them changes the physics of the results.
+
+## Reading the results
+
+```python
+from pathlib import Path
+from cmod.results import read_results
+
+df = read_results(Path("runs/20261120_162228_quick/results"))  # every galaxy, one table
+m84 = df[(df.filter == "F150W") & (df.program == "galfit")]
+df.attrs["provenance"]["M84"]  # version, commit, inputs
+```
+
+The columns are described in [outputs.md](outputs.md).
+
+## Development
+
+```bash
+uv run ruff format . && uv run ruff check . && uv run mypy
+uv run pytest                 # fast tests; oracle tests skip if data/ is missing
+uv run pytest --run-slow      # also the slow ones (real GALFIT/IMFIT runs)
+```

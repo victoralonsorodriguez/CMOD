@@ -1,0 +1,92 @@
+# Outputs
+
+## Run directory
+
+`cmod run` writes everything to a new `runs/<YYYYmmdd_HHMMSS>_<name>/`:
+
+```
+config.yaml        resolved configuration (every setting, defaults applied)
+manifest.json      provenance and outcome of every cube, rewritten as the run progresses
+cmod.log           run log (INFO): progress and outcome of every cube, failed fits
+logs/<galaxy>_<filter>_<program>.log
+                   full log of one cube (DEBUG): every fit command, fitted model and time,
+                   library warnings
+results/<galaxy>.parquet  (and <galaxy>.csv with csv: true)
+                   final tables, one per galaxy
+checkpoints/<galaxy>_<filter>_<program>.parquet
+                   each cube's table as soon as it ends; removed once results/ is
+                   written, kept if the run is interrupted
+work/<galaxy>/<filter>/<program>/
+                   PSF and the input/output files of every failed fit (of every fit with
+                   keep_workdirs: true), one folder per frame (z0.05/, ...)
+```
+
+## manifest.json
+
+| Key | Content |
+| --- | --- |
+| `cmod_version`, `git_commit`, `git_dirty` | code version and commit; `git_dirty: true` if the code had uncommitted changes |
+| `command` | command line of the run |
+| `started_utc`, `finished_utc` | start and end time (UTC) |
+| `status` | `running`, `finished`, `finished_with_failures` or `interrupted` |
+| `environment` | Python, platform, package versions, GALFIT/IMFIT version lines |
+| `inputs` | every input cube (and PSF file): path, size in bytes, modification time, md5 |
+| `cubes` | outcome of each (cube, program): status, frames ok/failed, seconds, error |
+| `results` | the files written in `results/` |
+
+## Results tables
+
+One row per galaxy, filter, program, stage, mode, initial conditions and redshift (the key
+columns). A galaxy's file holds every filter and program of the run, sorted by the keys; as the
+analysis setup is in the rows, tables of different runs (e.g. the four modes) can be
+concatenated and compared. Read them with
+`cmod.results.read_results(path)`, which also checks the columns and returns the provenance in
+`df.attrs["provenance"]`. Each parquet file carries the provenance in its schema metadata
+(key `cmod`): code version, commit, creation time and the size and date of its input cubes.
+
+| Column | Unit | Meaning |
+| --- | --- | --- |
+| `galaxy`, `filter` | | names as in the catalogues |
+| `system`, `wavelength` | Å | photometric system and reference wavelength of the filter (SVO) |
+| `program`, `stage` | | `galfit`/`imfit`; CMOD stage (`A`) |
+| `mode` | | `original`, `medfilt`, `inout` or `medinout` (median filter × inout chain) |
+| `initial_conditions` | | `isophotes` or `manual` (hand-set values from the catalogue) |
+| `z` | | simulated redshift of the frame |
+| `status`, `error` | | `ok` or `failed`; the error message of a failed fit |
+| `x`, `y` | pixel | centre, in the coordinates of the fitting program (see below) |
+| `magnitude` | mag | total magnitude (GALFIT only) |
+| `i_e` | counts/pixel | surface brightness at R_e (IMFIT only) |
+| `r_e` | pixel | effective radius |
+| `n` | | Sérsic index |
+| `axis_ratio`, `ellipticity` | | b/a and 1 − b/a (both filled for both programs) |
+| `pa_deg` | deg | position angle, counter-clockwise from +y, folded into [−90, 90) |
+| `<parameter>_err` | | 1σ error reported by the program (NaN if not reported) |
+| `r_e_arcsec`, `r_e_arcsec_err` | arcsec | `r_e · pixel_scale` |
+| `kpc_per_arcsec` | kpc/arcsec | physical scale used for the row (see below) |
+| `r_e_kpc`, `r_e_kpc_err` | kpc | `r_e_arcsec · kpc_per_arcsec` |
+| `chi2`, `chi2_nu` | | χ² and reduced χ² of the fit |
+| `suspect` | | parameters GALFIT marked as unreliable (`*value*` in its output), comma-separated; their values are kept |
+| `flags` | | GALFIT warning flags (`FLAGS` header), space-separated |
+| `seconds` | s | wall time of the fit |
+
+A failed fit has NaN in every fitted column. Derived values are not rounded.
+
+Notes on some columns:
+
+- **Centre.** `x` and `y` are those returned by GALFIT/IMFIT, in 1-based FITS pixels (the
+  z = 0 start is the brightest pixel in the same coordinates).
+- **Position angle.** Both programs measure it from +y, counter-clockwise. It is defined
+  modulo 180°, so the table folds it into [−90, 90) for both (the 2025 IMFIT tables stored
+  `PA − 180`).
+- **kpc scale.** At stage A the frames keep their native resolution, so every frame uses the
+  scale of the galaxy's local redshift (`redshift_frame`, `cosmology` in the configuration;
+  `cmod.cosmology`). Once frames are resampled to their redshift (stage C), each frame will
+  use its own z, except z = 0, which keeps the local one.
+
+## Differences from the 2025 tables
+
+The 2025 code wrote one CSV per filter and program, with other column names. The table here
+differs on purpose: one table per galaxy with keys as columns, the same columns for both
+programs, the PA folded for both, no rounding, failed fits kept as rows, and the provenance in
+each file. `tests/oracle/test_results_oracle.py` maps the 2025 columns to these and checks
+that both agree on the 2025 fits.

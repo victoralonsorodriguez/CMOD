@@ -1,0 +1,101 @@
+# AGENTS.md — CMOD
+
+Instructions for any coding agent (and human) working in this repository.
+
+## Project
+
+**CMOD** measures how the morphological parameters (n, R_e, q, PA, magnitude) of a local galaxy
+change when it is moved to higher z, following the CMOD effect (Papaderos, Östlin & Breda 2023,
+A&A 673, A30). Input: cubes produced by Polychronis Papaderos
+(`<gal>_VBINxxx_SL_zSimJ_<filter>.fits`), 109 frames from z=0 to 5.4 with Δz=0.05, in
+mag/arcsec², 0.2″/px, Zp=25, padding = 0 and constant values over Voronoi cells. Sérsic fits with
+GALFIT 3.0.5 and imfit 1.9.0.
+
+Project status, code history and known bugs live in the maintainer's notes (outside this repo).
+
+## Critical rules
+
+1. **Physics is untouchable without approval.** Do not change cosmology, photometric
+   conversions, PSF normalisation, resampling or dimming without explaining what changes and why
+   and getting the maintainer's OK. Branch `v2` first **migrates** the physics of the 2025 code;
+   fixes come afterwards, one piece at a time.
+2. **`legacy/` is read-only.** It is run to produce oracles; it is never fixed. No formatter or
+   hook touches it (excluded from ruff, mypy and pre-commit).
+3. **Nothing without a test.** Every migrated function has a test against the legacy output
+   (the oracle).
+4. **Data stays out of git.** `data/` and `runs/` are ignored. Only tiny fixtures in
+   `tests/data/` are committed. Never delete anything in `data/`.
+5. **Git:** work happens on `v2`; `main` and its tags are left alone. No commit without the
+   maintainer's review; no push, PR or history rewrite without permission.
+
+## Stack and conventions
+
+- Python ≥ 3.12 (developed on 3.13), managed with **uv** (`pyproject.toml` + `uv.lock` in git).
+  Never `pip`. Version from git tags via hatch-vcs.
+- `src/` layout: package in `src/cmod/`, tests in `tests/`.
+- Configuration: **TOML** for the project (`pyproject.toml`); **YAML** for runs (`configs/`),
+  validated with pydantic. Few generic files: defaults, one galaxy table and a small YAML per
+  run that only overrides what changes.
+- Everything in English: code, docstrings, comments, docs, commit messages.
+- `pathlib` always; never `os.chdir`. GALFIT/IMFIT run with `cwd=` in their own temporary
+  directory per fit, checking `returncode` and with a timeout.
+- `logging`, never `print` (ruff `T20`). No global `warnings.filterwarnings("ignore")`.
+- Type hints on every function. Validate inputs with `raise ValueError`, not `assert`.
+- Pure functions for the physics (arrays in, arrays out); I/O at the edges.
+- A failed fit never disappears: it stays in the results table with its status.
+
+## Outputs
+
+`cmod run [CONFIG.yaml ...] [options]` (see `cmod run --help`; settings: defaults, then the
+YAML files, then `--set KEY=VALUE` and the shortcut options). Each run writes to
+`runs/<YYYYmmdd_HHMMSS>_<name>/`:
+
+```
+manifest.json            commit, Python/package/GALFIT/IMFIT versions, inputs (size, date,
+                         md5), outcome of every cube; rewritten as the run progresses
+config.yaml              resolved configuration (after applying defaults)
+cmod.log                 run log (INFO): progress and outcome of every cube, failed fits
+logs/<gal>_<filter>_<program>.log   full log of one cube (DEBUG), library warnings
+checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon as it ends;
+                         removed once results/ is written, kept if the run is interrupted
+results/<gal>.parquet    one table per galaxy: every filter, program, stage and z (+ .csv)
+work/<gal>/<filter>/<program>/   PSF and fit directories of failed fits (all with
+                         keep_workdirs)
+```
+
+`configs/defaults.yaml` is generated (`cmod config --defaults`); run files in `configs/runs/`
+list only what changes.
+
+## Tests
+
+- `tests/unit/`: fast, no binaries, no heavy data. Run in CI.
+- `tests/oracle/`: compare against the legacy reference runs stored in `data/oracle/`.
+- Markers `galfit`, `imfit`, `oracle`: skipped automatically when the resource is missing.
+- Marker `slow`: skipped unless `uv run pytest --run-slow` (do it before closing a migration step).
+
+## Quality routine (before calling anything done)
+
+```bash
+uv run ruff format .
+uv run ruff check .
+uv run mypy
+uv run pytest
+```
+
+`pre-commit` runs the same checks on every commit; GitHub CI runs pre-commit and pytest.
+
+## Layout
+
+```
+src/cmod/          package
+tests/unit/        fast tests
+tests/oracle/      parity tests against the legacy code
+tests/data/        tiny fixtures (the only FITS files in git)
+configs/           defaults, galaxy table, runs/*.yaml
+legacy/            frozen old code (read-only), see legacy/README.md
+scripts/           utilities (legacy reproduction, oracle comparison)
+data/              ignored: raw/<survey>/ (input cubes), oracle/ (references),
+                   legacy_runs_v1/ (outputs of the v1 code on main)
+runs/              ignored: run outputs
+docs/              documentation and decisions
+```

@@ -1,0 +1,8 @@
+# Full stage-A run of the two M84 oracle cubes, to compare with the 2025 results
+# (data/oracle/master_2025): every frame, GALFIT and IMFIT, one cube per process.
+name: m84_validation
+galaxies: [M84]
+filters: [F150W, EucVISab]
+programs: [galfit, imfit]
+workers: 4
+csv: true
