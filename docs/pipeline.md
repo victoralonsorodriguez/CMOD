@@ -35,12 +35,17 @@ of the results carries its stage.
    With `initial_conditions: catalog` they are the hand-set values of the galaxy (R_e, n, q,
    PA; the centre is still the brightest pixel, and IMFIT starts I_e at a fifth of the peak);
    by default they come from the isophotes:
-   - centre: the brightest pixel in the central `1/crop_factor` of the frame;
+   - centre: the maximum of the frame smoothed with a Gaussian of `peak_smoothing` = 3 px
+     (sigma), in the central `1/crop_factor` of the frame; ties go to the pixel closest to
+     the image centre (2025: the brightest pixel, `peak_smoothing: null`);
    - elliptical isophotes (photutils) with the centre fixed, trying the initial position
      angles in order until one converges;
    - the profile `ln I(sma)` is split by a broken-line fit; the inner part is fitted with a
      Sérsic profile (→ n, R_e, I_e) and the outer part with an exponential;
-   - axis ratio and PA: means over the outer isophotes.
+   - axis ratio and PA: means over the outer isophotes;
+   - if the isophotes fail (`initial_fallback`, on by default): the catalogue values of the
+     galaxy, else the moments of the central source, else a default start; the source is in
+     the `initial_conditions` column (`fallback_*`).
 4. **PSF** (`cmod.psf`). A circular Moffat rendered by GALFIT as large as the frame (one
    pixel larger along even axes, so it has a central pixel), normalised to unit sum; or a PSF
    image from a file. Every fit directory gets a copy as `psf.fits`.
@@ -97,8 +102,10 @@ edges (`pipeline`, `psf`, `results`, `run`).
 - **Pixels.** NumPy arrays are `[row, col]`, 0-based. GALFIT and IMFIT use 1-based FITS
   pixels `(x, y) = (col + 1, row + 1)`. The z = 0 start is the brightest pixel converted to
   FITS pixels (`CentralPeak.fits_xy`); later frames start from the program's own output. The
-  centre may move ±1 px from its start: the galaxy is the same in every frame, so the centre
-  should not move.
+  centre may move ±1 px (`centre_offset`) around the z = 0 centre in every frame
+  (`centre: anchored`): the galaxy is the same in every frame, so the centre should not move.
+  2025 measured the window from each frame's start (`centre: chained`), which lets the centre
+  drift by one window per frame; `centre: free` removes the constraint.
 - **Position angle.** photutils measures from +x; GALFIT and IMFIT from +y, counter-clockwise.
   The initial PA is converted (`pa_fit = pa_photutils − 90`, folded into [−90, 90)); the
   results fold every PA into [−90, 90).

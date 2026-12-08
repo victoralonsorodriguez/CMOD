@@ -2,24 +2,44 @@
 
 ## Run directory
 
-`cmod run` writes everything to a new `runs/<YYYYmmdd_HHMMSS>_<name>/`:
+Every run is a new `runs/<YYYYmmdd_HHMMSS>_<name>/` with one log and one folder per stage:
 
 ```
-config.yaml        resolved configuration (every setting, defaults applied)
-manifest.json      provenance and outcome of every cube, rewritten as the run progresses
-cmod.log           run log (INFO): progress and outcome of every cube, failed fits
-logs/<galaxy>_<filter>_<program>.log
+cmod.log           run log (INFO) of every stage: headings, progress and outcome of every task
+A/                 stage A, Sérsic fits of the MUSE cubes (cmod run)
+  config.yaml      resolved configuration (every setting, defaults applied)
+  manifest.json    provenance and outcome of every cube, rewritten as the run progresses
+  logs/<galaxy>_<filter>_<program>.log
                    full log of one cube (DEBUG): every fit command, fitted model and time,
-                   library warnings
-results/<galaxy>.parquet  (and <galaxy>.csv with csv: true)
+                   library warnings, traceback of a failed cube
+  results/<galaxy>.parquet  (and <galaxy>.csv with csv: true)
                    final tables, one per galaxy
-checkpoints/<galaxy>_<filter>_<program>.parquet
+  checkpoints/<galaxy>_<filter>_<program>.parquet
                    each cube's table as soon as it ends; removed once results/ is
                    written, kept if the run is interrupted
-work/<galaxy>/<filter>/<program>/
+  work/<galaxy>/<filter>/<program>/
                    PSF and the input/output files of every failed fit (of every fit with
                    keep_workdirs: true), one folder per frame (z0.05/, ...)
+B/                 stage B, synthetic cubes (cmod run --full, cmod inject)
+  config.yaml      resolved injection configuration (the same file in C/)
+  manifest.json    the stage-A run it starts from (path, md5 of its results), every task
+  truth/<galaxy>.parquet   what is injected at each z, skipped frames with their reason
+  synthetic/<galaxy>_<filter>_<program>_rNN.fits  (and psf.fits)
+                   one cube per galaxy, filter, program and realization
+  logs/            one log per (galaxy, filter, program)
+C/                 stage C, refit of the synthetic cubes
+  config.yaml, manifest.json
+  results/<galaxy>.parquet  one row per filter, program, z and realization: the truth
+                   columns intrinsic_* and true_*, the start start_*, the recovered
+                   parameters with errors, status, reason, chi2_nu
+  figures/         intrinsic / injected / recovered curves (scripts/plot_injection.py)
+  logs/, work/     one log per synthetic cube; fit directories of failed fits
 ```
+
+`cmod run` writes `A/`; `cmod run --full` adds `B/` and `C/` to the same run; `cmod inject
+RUN` on a finished run writes `B/` and `C/` to a new run directory (its manifest points to
+the stage-A run). Runs made before this layout (stage A at the top of the run directory)
+are still read by `cmod inject` and the figure script.
 
 ## manifest.json
 
@@ -50,12 +70,13 @@ concatenated and compared. Read them with
 | `system`, `wavelength` | Å | photometric system and reference wavelength of the filter (SVO) |
 | `program`, `stage` | | `galfit`/`imfit`; CMOD stage (`A`) |
 | `mode` | | `original`, `medfilt`, `inout` or `medinout` (median filter × inout chain) |
-| `initial_conditions` | | `isophotes` or `manual` (hand-set values from the catalogue) |
+| `initial_conditions` | | `isophotes`, `manual` (hand-set values from the catalogue) or, when the isophotes failed, `fallback_catalog`, `fallback_moments` or `fallback_default` |
+| `centre` | | centre window: `anchored` (around the z = 0 centre), `chained` (2025) or `free`; tables written before this column are read as `chained` |
 | `z` | | simulated redshift of the frame |
 | `status`, `error` | | `ok` or `failed`; the error message of a failed fit |
 | `x`, `y` | pixel | centre, in the coordinates of the fitting program (see below) |
-| `magnitude` | mag | total magnitude (GALFIT only) |
-| `i_e` | counts/pixel | surface brightness at R_e (IMFIT only) |
+| `magnitude` | mag | total magnitude: fitted by GALFIT; for IMFIT derived from I_e, R_e, n and q (Sérsic integral, no error) |
+| `i_e` | counts/pixel | surface brightness at R_e: fitted by IMFIT; for GALFIT derived from the magnitude (no error) |
 | `r_e` | pixel | effective radius |
 | `n` | | Sérsic index |
 | `axis_ratio`, `ellipticity` | | b/a and 1 − b/a (both filled for both programs) |

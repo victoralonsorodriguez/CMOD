@@ -181,8 +181,9 @@ synthetic/<galaxy>_<filter>_<program>_r00.fits
 
 ## Telescope catalogue
 
-`cmod/data/telescopes.yaml` (versioned with the code, like `galaxies.yaml`) describes the
-targets. Paths are relative to `data/` (FITS files are not in git); the manifest records the
+Not implemented yet: the target is the `target` section of the configuration (provisional
+defaults: JWST NIRCam F444W mosaics). Planned: `cmod/data/telescopes.yaml` (versioned with
+the code, like `galaxies.yaml`) describes the targets. Paths are relative to `data/` (FITS files are not in git); the manifest records the
 md5 of every file used.
 
 ```yaml
@@ -225,7 +226,7 @@ seed: 20261208
 magnitude_law: cosmological       # or none
 image_size: 301                   # odd: one central pixel
 target: {}                        # overrides of the catalogue entry (pixel_scale, psf, ...)
-background: {kind: gaussian, sigma: 0.01}
+background: {kind: gaussian, sigma: 0.001}
 recovery:
   start: moments                  # or isophotes, perturbed_truth, inout
   inout_first: moments            # first z of the inout chain
@@ -243,16 +244,20 @@ yet), blind start from the moments. Every value is provisional (see the backlog 
 
 ## Run directory
 
-Same structure as `cmod run`:
+`B/` and `C/` of the run (the stage-A run with `cmod run --full`, a new run with
+`cmod inject`); the run log `cmod.log` is at the top, see [outputs.md](outputs.md):
 
 ```
-config.yaml, manifest.json   manifest also records the stage-A run (path, commit, md5 of its
-                             results) and every target file (PSF, background) with md5
-cmod.log, logs/<galaxy>_<filter>_<program>.log
-truth/<galaxy>.parquet       B.1 truth table, skipped frames with their reason
-synthetic/<galaxy>_<filter>_<program>_r00.fits   B: synthetic cubes (see above)
-results/<galaxy>.parquet     C: one row per (filter, program, z, realization)
-work/<galaxy>/<filter>/<program>/r00/z1.00/      C: fit directories (failed fits; all with
+B/config.yaml, B/manifest.json   manifest also records the stage-A run (path, commit, md5 of
+                             its results)
+B/truth/<galaxy>.parquet     B.1 truth table, skipped frames with their reason
+B/synthetic/<galaxy>_<filter>_<program>_r00.fits   B: synthetic cubes (see above)
+B/logs/<galaxy>_<filter>_<program>.log
+C/config.yaml, C/manifest.json
+C/results/<galaxy>.parquet   C: one row per (filter, program, z, realization)
+C/figures/                   curves of scripts/plot_injection.py
+C/logs/<galaxy>_<filter>_<program>_r00.log
+C/work/<galaxy>/<filter>/<program>/r00/z1.00/      C: fit directories (failed fits; all with
                              keep_workdirs), with the residual image
 ```
 
@@ -270,7 +275,7 @@ Keys: `galaxy`, `filter`, `program`, `z`, `realization`.
 
 | Group | Columns |
 | --- | --- |
-| intrinsic (stage A) | `intrinsic_r_e_kpc`, `intrinsic_n`, `intrinsic_axis_ratio`, `intrinsic_pa_deg`, `intrinsic_magnitude` |
+| intrinsic (stage A) | `intrinsic_r_e_kpc`, `intrinsic_r_e_arcsec` (at the local distance, as in the cube), `intrinsic_n`, `intrinsic_axis_ratio`, `intrinsic_pa_deg`, `intrinsic_magnitude` |
 | injected (truth) | `true_x`, `true_y`, `true_magnitude`, `true_r_e` (px), `true_r_e_arcsec`, `true_n`, `true_axis_ratio`, `true_pa_deg` |
 | start of the refit | `start_*` |
 | recovered | `x`, `y`, `magnitude`, `r_e`, `r_e_arcsec`, `r_e_kpc`, `n`, `axis_ratio`, `pa_deg`, with `*_err` |
@@ -312,9 +317,13 @@ milestone); tolerances and details are decided as the milestones come.
    inverse crime of a noiseless loop: it validates the conventions (centre, PA, magnitude,
    I_e), not the method. Time per fit on 301 × 301 px: GALFIT ~14 s (convolution box = the
    whole image), IMFIT ~1.5 s.
-4. **End to end with Gaussian noise**, with the `cmod.runtime` refactor and `cmod inject`: IC719, F444W, first z = 0.5, 1 and 2 with 5
-   realizations to check the machinery, then every frame up to z = 2 with the defaults, with
-   the figure of the three curves. Stage A needs to reach z = 2 only (`max_frames: 41`) and uses the stacked MUSE
+4. **End to end with Gaussian noise** (done), with the `cmod.runtime` refactor and
+   `cmod inject`: IC719, F444W, first z = 0.5, 1 and 2 with 2 realizations to check the
+   machinery, then every frame up to z = 2 with the defaults (`configs/inject/
+   ic719_f444w_poc.yaml`, 82 fits in ~2 min with 4 workers), with the figure of the three
+   curves (`scripts/plot_injection.py`). With `sigma = 0.01` every plane is recovered,
+   χ²ν ≈ 1, and the recovered curves follow the injected ones within their errors; the
+   noise level is still arbitrary (backlog). Stage A needs to reach z = 2 only (`max_frames: 41`) and uses the stacked MUSE
    PSF (`psf.path=data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits`).
 5. **Real background** once the mosaic, error map and PSF are provided (nothing is downloaded
    without asking).

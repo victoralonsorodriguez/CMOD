@@ -52,20 +52,25 @@ Project status, code history and known bugs live in the maintainer's notes (outs
 
 `cmod run [CONFIG.yaml ...] [options]` (see `cmod run --help`; settings: defaults, then the
 YAML files, then `--set KEY=VALUE` and the shortcut options). Each run writes to
-`runs/<YYYYmmdd_HHMMSS>_<name>/`:
+`runs/<YYYYmmdd_HHMMSS>_<name>/` a run log and one folder per stage:
 
 ```
-manifest.json            commit, Python/package/GALFIT/IMFIT versions, inputs (size, date,
+cmod.log                 run log (INFO) of every stage: progress and outcome of every task
+A/manifest.json          commit, Python/package/GALFIT/IMFIT versions, inputs (size, date,
                          md5), outcome of every cube; rewritten as the run progresses
-config.yaml              resolved configuration (after applying defaults)
-cmod.log                 run log (INFO): progress and outcome of every cube, failed fits
-logs/<gal>_<filter>_<program>.log   full log of one cube (DEBUG), library warnings
-checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon as it ends;
+A/config.yaml            resolved configuration (after applying defaults)
+A/logs/<gal>_<filter>_<program>.log   full log of one cube (DEBUG), library warnings
+A/checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon as it ends;
                          removed once results/ is written, kept if the run is interrupted
-results/<gal>.parquet    one table per galaxy: every filter, program, stage and z (+ .csv)
-work/<gal>/<filter>/<program>/   PSF and fit directories of failed fits (all with
+A/results/<gal>.parquet  one table per galaxy: every filter, program, stage and z (+ .csv)
+A/work/<gal>/<filter>/<program>/   PSF and fit directories of failed fits (all with
                          keep_workdirs)
+B/                       stage B: truth/, synthetic/ (FITS cubes), logs/, manifest, config
+C/                       stage C: results/, figures/, logs/, work/, manifest, config
 ```
+
+`cmod run --full` writes A, B and C into the same run; `cmod inject RUN [CONFIG.yaml ...]`
+(stages B and C, `docs/injection.md`) writes B and C into a new run.
 
 `configs/defaults.yaml` is generated (`cmod config --defaults`); run files in `configs/runs/`
 list only what changes.

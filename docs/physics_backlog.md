@@ -53,6 +53,37 @@ Found during the migration:
   Without inout every frame restarts from that centre, so y stays at 159.0 at every z. Now
   written as (177, 159): both programs reach y = 159.67 at z = 0, inside the limits, with or
   without inout. The ±1 px limit itself is intended (same galaxy in every frame).
+- **[DECIDED 2026-12-08: `centre: anchored` by default] The ±1 px window followed the inout
+  chain.** 2025 measured the window from each frame's start, the previous best fit, so the
+  centre could move one pixel per frame. In IC719 (run of 2026-12-08, all filters) the fitted
+  centre drifted up to 90 px (GALFIT) and 56 px (IMFIT) in the blue filters (F070W, F090W,
+  EucVISab, HST F435W-F814W) and ≤ 2 px from F200W on. The galaxy does not move: the light
+  centroid within 20 px of the nucleus stays within 2 px at every z. What changes in the blue
+  filters at high z (rest-frame UV) is the light distribution: the nucleus loses its contrast
+  (F070W: 17.3 → 23.6 mag/arcsec² at the centre from z = 0 to 3.2, while the outskirts fade
+  about 3 mag less) and the light becomes lopsided (59 % of the flux on one side of the minor
+  axis at z = 3.2). A single Sérsic with a free centre then sits 85 px from the nucleus
+  (F070W z = 3.2: n = 5.5, R_e = 336 px, χ²ν 0.515) against n = 1.8, R_e = 281 px and χ²ν 0.536
+  with the centre on the nucleus; the chained window walks there one pixel per frame. The
+  stage-A parameters of those frames described the asymmetry, not the galaxy, and the truth
+  table inherited them (but injects the model centred). `centre: anchored` keeps the window
+  around the z = 0 centre; `chained` and `free` stay available. **Open (Polis):** at those z
+  the filters sample rest-frame wavelengths below the MUSE range (< 4750 Å), so this light
+  comes from the population-synthesis fits; the large low-S/N Voronoi cells of the outskirts
+  brighten most relative to the nucleus (−3.4 mag against −1.1 for single-spaxel cells in
+  F070W at z = 3.2). Is the UV asymmetry real or an extrapolation artefact?
+- **[DECIDED 2026-12-08: `peak_smoothing: 3` by default] The z = 0 centre could be a knot.**
+  The z = 0 centre (the anchor of `centre: anchored`) was the brightest pixel of the central
+  region. In IC719 HSTF300W (rest-frame 3000 Å already at z = 0) a knot 37 px from the
+  nucleus is brighter pixel by pixel; with the 2025 lookup of the first pixel with that value
+  (Voronoi cells and the median filter repeat values) it even ended one pixel outside the
+  central region. Same in ESO498G05 HSTF300W (13 px) and HSTF555F814 (92 px), and M84 Uve
+  (4.5 px). The maximum after a Gaussian smoothing of sigma 3 px finds the nucleus in all of
+  them and agrees within 1 px with the brightest pixel in the other 290 cubes of the 15
+  galaxies (sigma 5 px gives the same). Ties go to the pixel closest to the image centre.
+  IC719 HSTF300W still fails: with the right centre the isophotes do not converge either (a
+  flat, speckled disc without a nucleus). NGC1440 EucHab is corrupt (values of
+  0.3 mag/arcsec², i.e. ~3e8 counts per pixel): to be reported to Polis.
 - The `-hr` command-line switch of `py_initial_condition.py` (keep every other isophote in the
   bulge fit) was not used in the 2025 runs and is not migrated.
 - **GALFIT parameters flagged with `*`** (problems such as hitting a constraint) were set to
@@ -176,4 +207,7 @@ result. Not to be solved during the implementation.
     that inner part, not the whole galaxy; state it, or compare with the literature R_e.
 17. **Noise level of the Gaussian background.** `sigma` is arbitrary until the real mosaic
     (the demo uses 0.01 counts: M84 at z = 4.25 has a peak S/N ≈ 5). Calibrate it with the
-    depth of the target field.
+    depth of the target field. Default lowered to 0.001 counts/pixel on 2026-12-08: with 0.01
+    the IC719 run (all filters) lost the galaxy from magnitude ~27-28 on (a mag-29.7 Sérsic
+    with R_e = 15 px and q = 0.3 has S/N ≈ 0.8 within R_e; ≈ 8 with 0.001), so a quarter of the
+    GALFIT recoveries collapsed to R_e ≈ 0.3 px. Still arbitrary: a pipeline choice.

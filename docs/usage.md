@@ -36,27 +36,35 @@ uv run cmod run configs/runs/m84_validation.yaml --workers 2 --set ellipse.sma=4
 uv run cmod run --galaxies M84 --dry-run       # list what would run, run nothing
 ```
 
-Each run creates a new directory `runs/<YYYYmmdd_HHMMSS>_<name>/` (see
-[outputs.md](outputs.md)); runs are never overwritten. The console and `cmod.log` show the
+Each run creates a new directory `runs/<YYYYmmdd_HHMMSS>_<name>/` with `cmod.log` and one
+folder per stage, `A/` here (see [outputs.md](outputs.md)); runs are never overwritten. The console and `cmod.log` show the
 progress of the run (INFO): the start of every cube with its z=0 initial model, a line every
 25 frames, failed fits and the outcome of every cube. On a terminal the console shows instead
 live progress bars (one per running cube, with its last z, and one for every frame of the run,
 with the time left) under the log messages; when the output is redirected to a file it stays
 plain text. The frame by frame detail of each cube
 (every command, fitted model and time, library warnings) is in
-`logs/<galaxy>_<filter>_<program>.log` (DEBUG). `-v` shows the debug output and the library
+`A/logs/<galaxy>_<filter>_<program>.log` (DEBUG), with the traceback of a cube that fails
+(the console shows one line). `-v` shows the debug output and the library
 warnings on the console too.
 
 Every selected cube is fitted with every selected program. Cubes run in parallel with
 `--workers N` (one process per cube); the frames of a cube are fitted in order.
 
-Three analysis options are independent of each other:
+Four analysis options are independent of each other:
 
 | Option | Default | Alternative |
 | --- | --- | --- |
 | `median_kernel` | `3`: 3×3 median filter on every frame | `null`: no filter |
 | `inout` | `true`: each frame starts from the best fit of the previous one | `false`: every frame starts from the z = 0 initial conditions |
 | `initial_conditions` | `isophotes`: computed from the z = 0 isophotes | `catalog`: the hand-set values of the galaxy (`manual_initial` in `galaxies.yaml`) |
+| `centre` | `anchored`: the centre may move ±1 px around the z = 0 centre in every frame | `chained`: ±1 px around each frame's start, i.e. the previous fit (2025; the window moves with the chain); `free`: no constraint |
+
+`centre` is recorded in the `centre` column of the results. Use `--centre chained` to reproduce
+2025. Why `anchored` is the default: the galaxy does not move between frames, but in the blue
+filters at high z (rest-frame UV) the nucleus loses its contrast and the light becomes
+lopsided, so a single Sérsic prefers an off-centre position; with `chained` the fit walks there
+by one pixel per frame (up to 90 px in IC719 F070W), see `docs/physics_backlog.md`.
 
 The first two give the four modes of the bachelor thesis, recorded in the `mode` column of the
 results:
@@ -69,6 +77,7 @@ results:
 ```bash
 uv run cmod run run.yaml --set inout=false --set median_kernel=null   # original
 uv run cmod run run.yaml --set initial_conditions=catalog
+uv run cmod run run.yaml --centre chained --set peak_smoothing=null    # 2025 centre
 ```
 
 A fit that fails stays in the results with `status = failed` and its error, and the chain goes
@@ -82,11 +91,12 @@ missing input, `130` interrupted (Ctrl-C).
 
 Settings are layered, each layer overriding the previous one:
 
-1. the defaults (`cmod.config.RunConfig`; they reproduce the 2025 runs);
+1. the defaults (`cmod.config.RunConfig`; they reproduce the 2025 runs except `centre` and
+   `peak_smoothing`, which are `chained` and `null` in 2025);
 2. the YAML files given on the command line, in order;
 3. `--set KEY=VALUE` options (dotted keys for nested settings, values read as YAML);
 4. the shortcut options (`--name`, `--galaxies`, `--filters`, `--programs`, `--max-frames`,
-   `--workers`, `--raw-dir`, `--runs-dir`, `--csv`, `--keep-workdirs`).
+   `--centre`, `--workers`, `--raw-dir`, `--runs-dir`, `--csv`, `--keep-workdirs`).
 
 A run file lists only what changes:
 
@@ -107,7 +117,7 @@ uv run cmod config --defaults                          # every default
 
 An unknown key, a typo or an invalid value is an error before anything runs. Relative paths
 are relative to the current directory. The resolved configuration is saved in every run
-(`config.yaml`), so `cmod run runs/<run>/config.yaml` repeats a run.
+(`A/config.yaml`), so `cmod run runs/<run>/A/config.yaml` repeats a run.
 
 `configs/defaults.yaml` is a generated copy of the defaults, for reference
 (`uv run cmod config --defaults > configs/defaults.yaml`; a test checks it is up to date).
@@ -129,7 +139,10 @@ are relative to the current directory. The resolved configuration is saved in ev
 | `median_kernel` | `3` | median-filter window (odd), `null` for no filter |
 | `inout` | `true` | start each frame from the previous best fit (`false`: from the z = 0 start) |
 | `initial_conditions` | `isophotes` | z = 0 start from the isophotes, or `catalog` (hand-set values) |
-| `crop_factor` | `10` | the centre is the brightest pixel of the central `1/crop_factor` |
+| `initial_fallback` | `true` | if the isophotes fail: the catalogue values, then the moments of the central source, then a default start (R_e = width/10, n = 2, q = 0.7, PA = 0); `false`: the cube fails (2025) |
+| `centre` | `anchored` | centre window (±`centre_offset`) around the z = 0 centre; `chained` (2025) or `free` |
+| `crop_factor` | `10` | the z = 0 centre is looked for in the central `1/crop_factor` of the frame |
+| `peak_smoothing` | `3.0` | sigma (px) of a Gaussian smoothing before taking the maximum (ties: the most central pixel); `null`: the brightest pixel, as in 2025 |
 | `ellipse` | 2025 values | isophote fit (`sma`, `eps`, `initial_pa_deg`, `step`, …) |
 | `profile` | 2025 values | Sérsic + exponential profile fit for the initial conditions |
 | `psf` | Moffat 2025 | `{fwhm, beta}` (pixels) for a Moffat, or `{path: file.fits}` |
@@ -140,6 +153,27 @@ are relative to the current directory. The resolved configuration is saved in ev
 
 Some defaults are under review (PSF, IMFIT noise settings, cosmology, redshift frame); see
 [physics_backlog.md](physics_backlog.md). Changing them changes the physics of the results.
+
+## Stages B and C: synthetic injection and recovery
+
+Design and provisional choices in [injection.md](injection.md). On a finished stage-A run:
+
+```bash
+uv run cmod inject runs/<stage-A run> configs/inject/ic719_f444w_poc.yaml
+uv run cmod inject runs/<stage-A run> --redshifts 0.5 1.0 2.0 --realizations 5 --workers 4
+uv run cmod run configs/runs/<run>.yaml --full     # A, then B and C into <run>/B and <run>/C
+uv run --extra plot python scripts/plot_injection.py runs/<run>      # into <run>/C/figures
+```
+
+Settings (`--set KEY=VALUE` or YAML; defaults in parentheses): `redshifts` (`all`, a list, or
+`{low, high, step}`), `realizations` (1), `seed`, `magnitude_law` (`cosmological` or `none`),
+`target.pixel_scale` (0.03), `target.zeropoint` (28.09), `target.image_size` (301, odd),
+`target.psf_fwhm_arcsec` (0.145) or `target.psf_path`, `background.sigma` (0.001),
+`recovery.start` (`moments`, `isophotes`, `perturbed_truth`, `inout`), `recovery.inout_first`,
+`extensions` of the synthetic cubes, `workers`, `csv`, `keep_workdirs`.
+
+The synthetic cubes (`B/synthetic/*.fits`) open directly in DS9 as cubes (one plane per z); the
+other extensions are `[SIGMA]`, `[MODEL]` and the `[REDSHIFTS]` table.
 
 ## Reading the results
 
