@@ -18,9 +18,13 @@ refitted.
 
 What this measures, and what not:
 
-- The result is the **observational bias on a single Sérsic component**: how well R_e, n, q,
-  PA and magnitude are recovered from the target data at each z, and the z where they stop
-  being recovered.
+- The product is, like stage A, **the evolution of the parameters with z**, now as seen by
+  the target telescope. Each parameter (R_e, n, q, PA, magnitude) gets three curves:
+  intrinsic (stage A, the CMOD effect alone), injected (the truth: the same galaxy moved to
+  each z) and recovered (stage C). Injected minus recovered is the **observational bias on a
+  single Sérsic component**; the z where the recovered curve departs or stops converging is
+  the limit of the telescope. With several realizations per z, their median and scatter give
+  the bias and the error bar, and the fraction of failed fits where the galaxy is lost.
 - Structure that a single Sérsic profile does not describe (bars, arms, the detailed CMOD
   morphology) is not carried over. The image-based alternative (the MUSE frame itself
   resampled to the target grid, FERENGI-like) is feasible on this grid and fits the same
@@ -48,9 +52,15 @@ added later as a diagnostic of the inverse crime (see the backlog).
 
 ## B.1 Truth table (pure functions)
 
-Input: the stage-A results of one galaxy, filter and program, and the list of target
-redshifts. For each target z, the stage-A frame at that z (frames come every Δz = 0.05; a z
-that is not a frame is an error).
+Input: the stage-A results of one galaxy, filter and program, and the target redshifts. For
+each target z, the stage-A frame at that z (frames come every Δz = 0.05; a z that is not a
+frame is an error). `redshifts` takes:
+
+- `all` (default): every frame of the stage-A run with z > 0 (the z = 0 frame has no
+  counterpart on a target telescope);
+- a list: `[0.5, 1.0, 2.0]`;
+- a range with an optional step: `{min: 0.5, max: 3.0, step: 0.1}` (the step a multiple of
+  the cube's Δz).
 
 - `r_e_kpc` from stage A (local scale of the galaxy, the same for every frame).
 - `r_e_arcsec(z) = r_e_kpc / kpc_per_arcsec(z)` (`cmod.cosmology`, the run's cosmology).
@@ -94,9 +104,10 @@ Behind one interface, `Background.cutout(shape, rng) → (image, sigma, mask)`:
   an unknown unit is an error. MJy/sr gives `ZP_AB = −2.5 log10(PIXAR_SR · 1e6) + 8.90`
   (28.09 at 0.03″/px).
 
-N realizations per z (default 5); realization k uses a generator seeded from the run seed,
-the galaxy, filter, program, z and k, so any image can be regenerated on its own. The seeds
-go to the table.
+N realizations per z (`realizations`, default 1): the same model on a different piece of
+background (another noise draw, or another cutout of the mosaic). Realization k uses a
+generator seeded from the run seed, the galaxy, filter, program, z and k, so any image can be
+regenerated on its own. The seeds go to the table.
 
 The synthetic image is `model + background`; the model has no Poisson noise of its own
 (backlog).
@@ -104,8 +115,25 @@ The synthetic image is `model + background`; the model has no Poisson noise of i
 ## C Recovery
 
 - Same program as A and B, with the image, the sigma map and the mask.
-- Start: the truth perturbed with the realization's generator (not the truth itself), with
-  configurable relative and absolute perturbations.
+- Start (`recovery.start`):
+  - `moments` (default): blind, from the image moments of the synthetic image
+    (`photutils.morphology.data_properties`: centroid, ellipticity, orientation, half-light
+    radius) and its total flux; milliseconds per image, nothing known about the truth;
+  - `perturbed_truth`: the truth perturbed with the realization's generator, with
+    configurable relative and absolute perturbations; isolates the bias of the fit from the
+    search for initial conditions (milestone 3);
+  - `isophotes`: blind, as stage A at z = 0 (isophotes and profile decomposition); seconds
+    per image; to compare with `moments`;
+  - `inout`: a chain across z, as in stage A. The first z starts with `recovery.inout_first`
+    (`moments`, `isophotes` or `perturbed_truth`); every later z starts from the fit of the
+    previous one, rescaled analytically to its z: R_e (px) times
+    `kpc_per_arcsec(z_prev) / kpc_per_arcsec(z)`, magnitude plus the difference of the
+    magnitude law between both z, and centre, n, q and PA copied.
+
+  With the first three every synthetic image is fitted on its own, as an observer who sees the
+  galaxy at one z only. `inout` only helps convergence: the images of a (cube, program,
+  realization) run in order and an error propagates to the next z, so it is an option, not
+  the default.
 - Constraints of their own, wider than those of stage A (which hold magnitude and centre
   within ±1).
 - A failed fit stays in the table with its status, like stage A.
@@ -149,21 +177,25 @@ name: ic719_f444w_poc
 galaxies: [IC719]
 filters: [F444W]
 programs: [galfit]
-redshifts: [0.5, 1.0, 2.0]
-realizations: 5
+redshifts: all                    # or [0.5, 1.0, 2.0], or {min: 0.5, max: 3.0, step: 0.1}
+realizations: 1
 seed: 20261208
 magnitude_law: cosmological       # or none
 image_size: 301                   # odd: one central pixel
 target: {}                        # overrides of the catalogue entry (pixel_scale, psf, ...)
 background: {kind: gaussian, sigma: 0.01}
 recovery:
+  start: moments                  # or isophotes, perturbed_truth, inout
+  inout_first: moments            # first z of the inout chain
   perturbation: {r_e: 0.2, n: 0.3, magnitude: 0.3, axis_ratio: 0.1, pa_deg: 10}
   constraints: {centre: 3, magnitude: 2, r_e: [0.5, 500], n: [0.2, 8]}
 workers: 4
 save_images: false
 ```
 
-Every value above is provisional (see the backlog section "Before any scientific result").
+Defaults: every frame, one realization, Gaussian noise (no real background is available
+yet), blind start from the moments. Every value is provisional (see the backlog section
+"Before any scientific result").
 
 ## Run directory
 
@@ -180,7 +212,8 @@ images/<galaxy>/<filter>/<program>/z1.00_r00/   model, background, sigma, mask, 
 ```
 
 Parallelism: unlike stage A (a cube is a chain of frames, run in order), the synthetic images
-are independent (no inout chain), so the unit of work is free: by default one task per (cube,
+are independent (except with `recovery.start: inout`, which chains the z of each (cube,
+program, realization)), so the unit of work is free: by default one task per (cube,
 program, z), with its realizations in order; it can be made finer (one task per realization)
 if that keeps the workers busier.
 
@@ -208,7 +241,7 @@ Keys: `galaxy`, `filter`, `program`, `z`, `realization`.
 | `cmod.synthetic.truth` | B.1 truth table (pure) |
 | `cmod.synthetic.model` | `SersicSource`: model on the target grid |
 | `cmod.synthetic.background` | `Background` interface, `GaussianNoise`, `MosaicCutouts` |
-| `cmod.recovery` | perturbed start, refit, results rows |
+| `cmod.recovery` | starts (`moments`, `isophotes`, `perturbed_truth`, `inout`), refit, results rows |
 | `cmod.inject` | orchestration of B and C and the `cmod inject` command |
 | `scripts/plot_injection.py` | intrinsic / injected / recovered against z |
 
@@ -224,8 +257,9 @@ milestone); tolerances and details are decided as the milestones come.
    magnitude.
 3. **Closed loop without noise.** The program recovers the injected parameters within a
    tolerance agreed then. If this fails, nothing else goes on.
-4. **End to end with Gaussian noise:** IC719, F444W, z = 0.5, 1 and 2, 5 realizations, with
-   the figure. Stage A needs to reach z = 2 only (`max_frames: 41`) and uses the stacked MUSE
+4. **End to end with Gaussian noise:** IC719, F444W, first z = 0.5, 1 and 2 with 5
+   realizations to check the machinery, then every frame up to z = 2 with the defaults, with
+   the figure of the three curves. Stage A needs to reach z = 2 only (`max_frames: 41`) and uses the stacked MUSE
    PSF (`psf.path=data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits`).
 5. **Real background** once the mosaic, error map and PSF are provided (nothing is downloaded
    without asking).

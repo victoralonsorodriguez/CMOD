@@ -153,13 +153,16 @@ result. Not to be solved during the implementation.
 9. **Hypotheses of the method**: one Sérsic component, no substructure, extrapolated beyond the
    MUSE field, no evolution of the stellar populations.
 10. **Number of realizations and error bars**; Euclid and HST filters with their own
-    backgrounds and PSFs. Provisional: 5 realizations at z = 0.5, 1 and 2.
+    backgrounds and PSFs. Default: 1 realization per z, every frame; the proof of concept
+    uses 5 at z = 0.5, 1 and 2. Final results need of the order of 20–50 per z (fewer if many
+    z are used).
 11. **Inverse crime.** In a chain the same program renders and refits the model with the same
     Sérsic definition, so the noiseless loop is optimistic. Possible check: render with one
     program and refit with the other, as a diagnostic outside the pipeline.
 12. **Johnson filters (`*ve` cubes)** have no target instrument yet (pixel scale, PSF,
     background); they stay in stage A until one is chosen.
-13. **Refit settings**: start from the truth perturbed with the seed, and constraints wider
-    than those of stage A; values to be justified.
+13. **Refit settings**: blind start from the image moments by default (or isophotes, the
+    perturbed truth, or an inout chain across z), and constraints wider than those of stage
+    A; values to be justified, and the four starts compared.
 14. **Frames not injected**: failed stage-A fit, suspect parameters or a parameter on a limit
     of the stage-A fit; check that the criterion does not remove the interesting frames.
