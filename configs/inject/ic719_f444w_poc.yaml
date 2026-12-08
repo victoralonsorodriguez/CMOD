@@ -1,0 +1,14 @@
+# Milestone 4 of docs/injection.md: IC719 F444W, every frame up to z = 2 of the stage-A run
+#   uv run cmod run --galaxies IC719 --filters F444W --max-frames 41 --name ic719_f444w_stacked \
+#       --set psf.path=data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits
+#   uv run cmod inject runs/<that run> configs/inject/ic719_f444w_poc.yaml
+#   uv run --extra plot python scripts/plot_injection.py runs/<injection run>
+name: ic719_f444w_poc
+galaxies: [IC719]
+filters: [F444W]
+redshifts: all
+realizations: 1
+background: {kind: gaussian, sigma: 0.01}
+recovery: {start: moments}
+workers: 4
+csv: true

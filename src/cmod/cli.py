@@ -82,7 +82,44 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--dry-run", action="store_true", help="show the cubes that would run, run nothing"
     )
+    run.add_argument(
+        "--full",
+        action="store_true",
+        help="after stage A, run stages B and C (cmod inject) into the same run directory",
+    )
+    run.add_argument(
+        "--inject-config",
+        nargs="+",
+        type=Path,
+        default=[],
+        metavar="CONFIG",
+        help="YAML files of stages B and C (with --full)",
+    )
     run.add_argument("-v", "--verbose", action="store_true", help="debug output on the console")
+
+    inject = commands.add_parser(
+        "inject", help="stages B and C (synthetic injection and recovery) on a stage-A run"
+    )
+    inject.add_argument("stage_a", type=Path, metavar="STAGE_A_RUN", help="stage-A run directory")
+    inject.add_argument(
+        "configs", nargs="*", type=Path, metavar="CONFIG", help="YAML files, applied in order"
+    )
+    inject.add_argument("--set", dest="overrides", action="append", default=[],
+                        metavar="KEY=VALUE", help="override a setting, e.g. seed=1")  # fmt: skip
+    inject.add_argument("--name", help="run name (directory suffix)")
+    inject.add_argument("--galaxies", nargs="+", metavar="GALAXY")
+    inject.add_argument("--filters", nargs="+", metavar="FILTER")
+    inject.add_argument("--programs", nargs="+", choices=["galfit", "imfit"])
+    inject.add_argument("--redshifts", nargs="+", type=float, metavar="Z",
+                        help="frames to inject (default: all)")  # fmt: skip
+    inject.add_argument("--realizations", type=int, metavar="N")
+    inject.add_argument("--start", choices=["moments", "isophotes", "perturbed_truth", "inout"],
+                        help="start of the stage-C fits")  # fmt: skip
+    inject.add_argument("--workers", type=int, metavar="N")
+    inject.add_argument("--runs-dir", type=Path)
+    inject.add_argument("--csv", action="store_true", default=None)
+    inject.add_argument("--keep-workdirs", action="store_true", default=None)
+    inject.add_argument("-v", "--verbose", action="store_true", help="debug output on the console")
 
     config = commands.add_parser("config", help="print the resolved configuration")
     _add_config_arguments(config)
@@ -166,6 +203,58 @@ def _dry_run(config: RunConfig) -> int:
     return EXIT_OK
 
 
+INJECT_SHORTCUTS = {
+    "name": "name",
+    "galaxies": "galaxies",
+    "filters": "filters",
+    "programs": "programs",
+    "redshifts": "redshifts",
+    "realizations": "realizations",
+    "workers": "workers",
+    "runs_dir": "runs_dir",
+    "csv": "csv",
+    "keep_workdirs": "keep_workdirs",
+}
+
+
+def _inject(args: argparse.Namespace, argv: Sequence[str], console: Console) -> int:
+    from cmod.inject import inject, load_inject_config  # heavy imports only when running
+
+    overrides: list[dict[str, Any]] = [parse_override(text) for text in args.overrides]
+    shortcuts: dict[str, Any] = {
+        key: value
+        for option, key in INJECT_SHORTCUTS.items()
+        if (value := getattr(args, option)) is not None
+    }
+    if "runs_dir" in shortcuts:
+        shortcuts["runs_dir"] = str(shortcuts["runs_dir"])
+    if args.start is not None:
+        shortcuts["recovery"] = {"start": args.start}
+    overrides.append(shortcuts)
+    config = load_inject_config(args.configs, overrides)
+    if console.is_terminal:
+        with ProgressBars(console) as bars:
+            report = inject(args.stage_a, config, argv=argv, progress=bars)
+    else:
+        report = inject(args.stage_a, config, argv=argv)
+    return EXIT_OK if report.ok else EXIT_FAILED_CUBES
+
+
+def _full(
+    stage_a: Path, configs: Sequence[Path], argv: Sequence[str], console: Console, ok: bool
+) -> int:
+    """Stages B and C on the stage-A run just made, into its ``B/`` and ``C/``."""
+    from cmod.inject import inject, load_inject_config
+
+    config = load_inject_config(configs)
+    if console.is_terminal:
+        with ProgressBars(console) as bars:
+            report = inject(stage_a, config, argv=argv, progress=bars, run_dir=stage_a)
+    else:
+        report = inject(stage_a, config, argv=argv, run_dir=stage_a)
+    return EXIT_OK if ok and report.ok else EXIT_FAILED_CUBES
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point of the ``cmod`` command; returns the exit status."""
     args = _parser().parse_args(argv)
@@ -181,17 +270,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     console = Console(stderr=True)
     _setup_console(args.verbose, console)
     try:
+        command = ["cmod", *(argv if argv is not None else sys.argv[1:])]
+        if args.command == "inject":
+            return _inject(args, command, console)
         config = _config(args)
         if args.dry_run:
             return _dry_run(config)
         from cmod.run import run  # heavy imports only when running
 
-        command = ["cmod", *(argv if argv is not None else sys.argv[1:])]
         if console.is_terminal:
             with ProgressBars(console) as bars:
                 report = run(config, argv=command, progress=bars)
         else:
             report = run(config, argv=command)
+        if args.full:
+            return _full(report.run_dir, args.inject_config, command, console, report.ok)
     except (ConfigError, CubeSearchError) as exc:
         logger.error("%s", exc)
         return EXIT_USAGE

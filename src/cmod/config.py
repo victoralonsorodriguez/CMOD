@@ -47,6 +47,7 @@ __all__ = [
     "RunConfig",
     "dump_config",
     "load_config",
+    "load_model",
     "parse_override",
 ]
 
@@ -259,10 +260,10 @@ def parse_override(text: str) -> dict[str, Any]:
     return value
 
 
-def load_config(
-    paths: Iterable[Path] = (), overrides: Iterable[Mapping[str, Any]] = ()
-) -> RunConfig:
-    """Defaults, then each YAML file in order, then each override.
+def load_model[M: BaseModel](
+    model: type[M], paths: Iterable[Path] = (), overrides: Iterable[Mapping[str, Any]] = ()
+) -> M:
+    """A configuration model: defaults, then each YAML file in order, then each override.
 
     Raises:
         ConfigError: if a file cannot be read or the result is not a valid configuration.
@@ -273,11 +274,22 @@ def load_config(
     for override in overrides:
         data = _merge(data, override)
     try:
-        return RunConfig.model_validate(data)
+        return model.model_validate(data)
     except ValidationError as exc:
         raise ConfigError(f"invalid configuration:\n{exc}") from exc
     except KeyError as exc:  # unknown galaxy or filter
         raise ConfigError(f"invalid configuration: {exc.args[0]}") from exc
+
+
+def load_config(
+    paths: Iterable[Path] = (), overrides: Iterable[Mapping[str, Any]] = ()
+) -> RunConfig:
+    """Run configuration: defaults, then each YAML file in order, then each override.
+
+    Raises:
+        ConfigError: if a file cannot be read or the result is not a valid configuration.
+    """
+    return load_model(RunConfig, paths, overrides)
 
 
 class _Dumper(yaml.SafeDumper):
@@ -292,7 +304,7 @@ def _represent_list(dumper: yaml.SafeDumper, data: list[Any]) -> yaml.Node:
 _Dumper.add_representer(list, _represent_list)
 
 
-def dump_config(config: RunConfig) -> str:
+def dump_config(config: BaseModel) -> str:
     """The configuration as YAML (every setting, after applying the defaults)."""
     data = config.model_dump(mode="json")
     return yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=100)
