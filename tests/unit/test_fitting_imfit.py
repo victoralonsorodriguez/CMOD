@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cmod.fitting import FitError, SersicModel, imfit
+from cmod.fitting import CentreConstraint, FitError, SersicModel, imfit
 from cmod.initial_conditions import manual_guess
 from cmod.isophotes import CentralPeak
 
@@ -139,3 +139,12 @@ def test_first_model_writes_the_peak_in_fits_pixels() -> None:
     text = imfit.config_text("M84", model, backend.first_limits)
     assert "X0    177    176,178" in text
     assert "Y0    159    158,160" in text
+
+
+def test_config_text_centre_modes() -> None:
+    anchored = imfit.config_text("M84", MODEL, None, CentreConstraint("anchored", (176.5, 158.5)))
+    assert anchored.splitlines()[1:3] == ["X0    176    175.5,177.5", "Y0    158    157.5,159.5"]
+    free = imfit.config_text("M84", MODEL, None, CentreConstraint("free"))
+    assert free.splitlines()[1:3] == ["X0    176", "Y0    158"]
+    with pytest.raises(ValueError, match="outside the centre window"):
+        imfit.config_text("M84", MODEL, None, CentreConstraint("anchored", (180.0, 158.0)))

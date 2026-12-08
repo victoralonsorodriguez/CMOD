@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
 from astropy.io import fits
@@ -17,7 +17,18 @@ if TYPE_CHECKING:
     from cmod.initial_conditions import InitialGuess
     from cmod.isophotes import CentralPeak
 
-__all__ = ["FitBackend", "FitError", "FitResult", "SersicModel", "format_number", "run_tool"]
+__all__ = [
+    "CENTRE_MODES",
+    "CHAINED",
+    "CentreConstraint",
+    "CentreMode",
+    "FitBackend",
+    "FitError",
+    "FitResult",
+    "SersicModel",
+    "format_number",
+    "run_tool",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +80,51 @@ class SersicModel:
             f"{name:>3}={value:8.3f}" for name, value in optional.items() if value is not None
         ]
         return " ".join(parts)
+
+
+CentreMode = Literal["chained", "anchored", "free"]
+CENTRE_MODES: tuple[CentreMode, ...] = ("chained", "anchored", "free")
+
+
+@dataclass(frozen=True)
+class CentreConstraint:
+    """How the centre of a stage-A fit is constrained.
+
+    The window itself (``centre_offset`` of the program settings, ±1 px by default) is the
+    same in every mode; what changes is what it is measured from:
+
+    - ``chained``: the initial value of the frame, i.e. the previous best fit in the inout
+      chain (2025 behaviour). The window moves with the fits, so the centre can drift by up to
+      one window per frame.
+    - ``anchored``: ``anchor``, the centre of the z=0 frame, for every frame. The galaxy does
+      not move between frames, so neither can its centre.
+    - ``free``: no constraint on the centre.
+    """
+
+    mode: CentreMode = "chained"
+    anchor: tuple[float, float] | None = None
+    """Centre the window is measured from in ``anchored`` mode (1-based FITS pixels)."""
+
+    def __post_init__(self) -> None:
+        if self.mode not in CENTRE_MODES:
+            raise ValueError(f"unknown centre mode {self.mode!r}; use one of {CENTRE_MODES}")
+        if (self.mode == "anchored") != (self.anchor is not None):
+            raise ValueError("an anchor is needed in anchored mode, and only there")
+
+    def bounds(
+        self, x: float, y: float, offset: tuple[float, float]
+    ) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """Absolute ``(x_low, x_high), (y_low, y_high)`` for initial centre ``(x, y)``.
+
+        ``None`` in ``free`` mode (no bounds).
+        """
+        if self.mode == "free":
+            return None
+        cx, cy = self.anchor if self.anchor is not None else (x, y)
+        return (cx + offset[0], cx + offset[1]), (cy + offset[0], cy + offset[1])
+
+
+CHAINED = CentreConstraint()
 
 
 @dataclass(frozen=True)
@@ -163,6 +219,7 @@ class FitBackend(Protocol):
         start: SersicModel,
         first: bool,
         workdir: Path,
+        centre: CentreConstraint = CHAINED,
     ) -> FitResult:
         """Fit one frame in ``workdir``; raise :class:`FitError` if the program fails."""
         ...

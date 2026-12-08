@@ -17,7 +17,15 @@ import numpy as np
 from astropy.io import fits
 from numpy.typing import NDArray
 
-from cmod.fitting.base import FitError, FitResult, SersicModel, format_number, run_tool
+from cmod.fitting.base import (
+    CHAINED,
+    CentreConstraint,
+    FitError,
+    FitResult,
+    SersicModel,
+    format_number,
+    run_tool,
+)
 from cmod.initial_conditions import InitialGuess
 from cmod.isophotes import CentralPeak
 
@@ -84,8 +92,17 @@ def _range(low: float, high: float) -> str:
     return f"{format_number(low)},{format_number(high)}"
 
 
-def config_text(galaxy: str, model: SersicModel, limits: ImfitLimits | None = None) -> str:
-    """Content of an IMFIT configuration file with one Sérsic component."""
+def config_text(
+    galaxy: str,
+    model: SersicModel,
+    limits: ImfitLimits | None = None,
+    centre: CentreConstraint = CHAINED,
+) -> str:
+    """Content of an IMFIT configuration file with one Sérsic component.
+
+    The centre window follows ``centre`` (:class:`~cmod.fitting.base.CentreConstraint`):
+    around the initial value (2025), around the anchor, or no limits (``free``).
+    """
     if model.i_e is None or model.ellipticity is None:
         raise ValueError("IMFIT needs I_e and the ellipticity of the initial model")
     lim = limits or ImfitLimits()
@@ -94,12 +111,19 @@ def config_text(galaxy: str, model: SersicModel, limits: ImfitLimits | None = No
         i_e_range = _range(lim.i_e_low, round(model.i_e + lim.i_e_offset, 3))
     else:
         i_e_range = _range(model.i_e / lim.i_e_factor, model.i_e * lim.i_e_factor)
+    bounds = centre.bounds(x, y, lim.centre_offset)
+    if bounds is None:
+        x_line, y_line = f"X0    {format_number(x)}\n", f"Y0    {format_number(y)}\n"
+    else:
+        (x0, x1), (y0, y1) = bounds
+        if not (x0 <= x <= x1 and y0 <= y <= y1):
+            raise ValueError(f"initial centre ({x}, {y}) outside the centre window {bounds}")
+        x_line = f"X0    {format_number(x)}    {_range(x0, x1)}\n"
+        y_line = f"Y0    {format_number(y)}    {_range(y0, y1)}\n"
     return (
         f"# Configuration file for the galaxy {galaxy}\n"
-        f"X0    {format_number(x)}    "
-        f"{_range(x + lim.centre_offset[0], x + lim.centre_offset[1])}\n"
-        f"Y0    {format_number(y)}    "
-        f"{_range(y + lim.centre_offset[0], y + lim.centre_offset[1])}\n"
+        f"{x_line}"
+        f"{y_line}"
         "FUNCTION Sersic\n"
         f"PA    {format_number(model.pa_deg)}    {_range(*lim.pa_deg)}\n"
         f"ell    {format_number(model.ellipticity)}    {_range(*lim.ellipticity)}\n"
@@ -274,11 +298,12 @@ class ImfitBackend:
         start: SersicModel,
         first: bool,
         workdir: Path,
+        centre: CentreConstraint = CHAINED,
     ) -> FitResult:
         """Write the frame and configuration to ``workdir`` and run IMFIT."""
         fits.writeto(workdir / FRAME_NAME, frame, header=header)
         limits = self.first_limits if first else self.inout_limits
-        (workdir / CONFIG_NAME).write_text(config_text(self.galaxy, start, limits))
+        (workdir / CONFIG_NAME).write_text(config_text(self.galaxy, start, limits, centre))
         return run_imfit(
             workdir,
             FRAME_NAME,
