@@ -1,8 +1,9 @@
 """``cmod run`` end to end on M84 F150W (first frames) against the 2025 results.
 
 Checks the wiring of configuration, run directory and results tables around the pipeline:
-the defaults must give the 2025 fits from z = 0.05 on, within the tolerance explained in
-``test_pipeline_oracle.py`` (the z=0 centre is now written in 1-based FITS pixels).
+the defaults with ``centre: chained`` and ``peak_smoothing: null`` must give the 2025 fits from
+z = 0.05 on, within the tolerance explained in ``test_pipeline_oracle.py`` (the z=0 centre is
+now written in 1-based FITS pixels).
 """
 
 from __future__ import annotations
@@ -26,10 +27,11 @@ def test_cmod_run_reproduces_2025(oracle_dir: Path, raw_dir: Path, tmp_path: Pat
     raw_cube_path(raw_dir, cube)  # skips if the input is missing
     argv = ["run", "--raw-dir", str(raw_dir / "muse"), "--runs-dir", str(tmp_path),
             "--galaxies", "M84", "--filters", "F150W", "--max-frames", str(N_FRAMES),
-            "--workers", "2", "--name", "oracle"]  # fmt: skip
+            "--workers", "2", "--name", "oracle", "--set", "centre=chained",
+            "--set", "peak_smoothing=null"]  # fmt: skip
     assert main(argv) == EXIT_OK
     (run_dir,) = tmp_path.iterdir()
-    df = read_results(run_dir / "results")
+    df = read_results(run_dir / "A" / "results")
     assert len(df) == 2 * N_FRAMES
     assert (df["status"] == "ok").all()
 

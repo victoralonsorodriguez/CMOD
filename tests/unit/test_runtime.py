@@ -53,6 +53,9 @@ class Recorder:
     updates: list[tuple[str, int, int]] = field(default_factory=list)
     finished: list[str] = field(default_factory=list)
 
+    def stage(self, name: str, title: str) -> None:
+        pass
+
     def start(self, tasks: Sequence[Task]) -> None:
         self.started = [t.label for t in tasks]
 

@@ -34,8 +34,10 @@ __all__ = [
     "RunProgress",
     "Task",
     "TaskOutcome",
+    "announce_stage",
     "create_run_dir",
     "execute",
+    "log_task_failure",
     "manifest_header",
     "run_logging",
     "task_logging",
@@ -81,6 +83,9 @@ class TaskOutcome(Protocol):
 
 class RunProgress(Protocol):
     """Receiver of the progress of a run (e.g. progress bars); called in the main process."""
+
+    def stage(self, name: str, title: str) -> None:
+        """Stage ``name`` (A, B, C) starts: a heading before its tasks."""
 
     def start(self, tasks: Sequence[Task]) -> None:
         """The run starts with these tasks (``Task.frames`` steps each)."""
@@ -175,6 +180,30 @@ def run_logging(run_dir: Path) -> Iterator[None]:
         root.removeHandler(handler)
         root.setLevel(previous_level)
         handler.close()
+
+
+def announce_stage(progress: RunProgress | None, name: str, title: str) -> None:
+    """Mark the start of a stage: a heading on the terminal, a line in the log.
+
+    With progress bars the line is kept out of the console (``progress`` record: the bars draw
+    the heading); without them (not a terminal) it is the heading.
+    """
+    logger.info("stage %s: %s", name, title, extra={"progress": progress is not None})
+    if progress is not None:
+        progress.stage(name, title)
+
+
+def log_task_failure(
+    task_logger: logging.Logger, label: str, exc: BaseException, log: Path
+) -> None:
+    """Report a failed task in one line; the traceback goes only to the task's log (DEBUG).
+
+    The console and ``cmod.log`` (INFO) get ``<label>: failed: <Error>: <message> (traceback
+    in <stage>/logs/<task>.log)``. Call it from the ``except`` block.
+    """
+    task_logger.error("%s: failed: %s: %s (traceback in %s)", label, type(exc).__name__, exc,
+                      "/".join(log.parts[-3:]))  # fmt: skip
+    task_logger.debug("%s: traceback", label, exc_info=exc)
 
 
 @contextmanager

@@ -22,6 +22,7 @@ from rich.progress import (
     TimeElapsedColumn,
     TimeRemainingColumn,
 )
+from rich.rule import Rule
 
 if TYPE_CHECKING:
     from cmod.runtime import Task, TaskOutcome
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
 __all__ = ["ProgressBars"]
 
 TOTAL = "all frames"
+"""Label of the overall bar before any stage is announced."""
 
 
 class ProgressBars:
@@ -51,6 +53,7 @@ class ProgressBars:
         self._planned: dict[str, int] = {}
         self._finished: set[str] = set()
         self._total: TaskID | None = None
+        self._stage: str | None = None
 
     def __enter__(self) -> ProgressBars:
         self._progress.start()
@@ -64,11 +67,18 @@ class ProgressBars:
     ) -> None:
         self._progress.stop()
 
+    def stage(self, name: str, title: str) -> None:
+        """Heading line above the bars; the overall bar of the stage is named after it."""
+        with self._lock:
+            self._stage = name
+            self._progress.console.print(Rule(f"[bold]Stage {name}[/bold] · {title}", style="cyan"))
+
     def start(self, tasks: Sequence[Task]) -> None:
         with self._lock:
             self._planned = {task.label: task.frames for task in tasks}
+            label = TOTAL if self._stage is None else f"stage {self._stage}"
             self._total = self._progress.add_task(
-                TOTAL, total=sum(self._planned.values()), status=f"{len(tasks)} cubes"
+                label, total=sum(self._planned.values()), status=f"{len(tasks)} cubes"
             )
 
     def update(self, label: str, done: int, total: int, z: float) -> None:

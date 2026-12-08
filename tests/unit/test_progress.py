@@ -49,3 +49,15 @@ def test_bars_follow_the_cubes_and_the_total() -> None:
         assert total.completed == 8
     assert "all frames" in out.getvalue()
     assert "100%" in out.getvalue()  # percentage column
+
+
+def test_a_stage_prints_a_heading_and_names_its_total_bar() -> None:
+    out = io.StringIO()
+    bars = ProgressBars(Console(file=out, force_terminal=True, width=120))
+    with bars:
+        bars.stage("A", "Sérsic fits of the MUSE cubes")
+        bars.start([_task("F150W", 4)])
+        assert bars._progress.tasks[0].description == "stage A"
+    text = out.getvalue()
+    assert "Stage A" in text and "Sérsic fits of the MUSE cubes" in text
+    assert "─" in text  # drawn as a rule
