@@ -4,7 +4,10 @@ For each selected stage-A frame (one galaxy, filter and program), the fitted Sé
 moved to the frame's redshift on a target grid:
 
 - ``r_e_kpc`` from stage A (local scale of the galaxy), ``r_e_arcsec = r_e_kpc /
-  kpc_per_arcsec(z)``, ``r_e = r_e_arcsec / pixel_scale`` of the target;
+  kpc_per_arcsec(z)``, ``r_e = r_e_arcsec / pixel_scale`` of the target. The physical size is
+  kept, the angular size follows the redshift: ``intrinsic_r_e_arcsec`` (the stage-A cube, at
+  the local distance) and ``true_r_e_arcsec`` differ by ``kpc_per_arcsec(z_local) /
+  kpc_per_arcsec(z)``;
 - n, q and PA copied; centre at the central pixel of the target image;
 - the z = 0 frame is the galaxy at its own (local) redshift: scale and distance at ``z_local``
   (``z_scale`` column), no magnitude shift. Nearby galaxies are much larger than the image
@@ -61,8 +64,8 @@ Z_DECIMALS = 2
 
 TRUTH_COLUMNS = (
     "galaxy", "filter", "program", "z", "status", "reason",
-    "intrinsic_r_e", "intrinsic_r_e_kpc", "intrinsic_n", "intrinsic_axis_ratio",
-    "intrinsic_pa_deg", "intrinsic_magnitude",
+    "intrinsic_r_e", "intrinsic_r_e_arcsec", "intrinsic_r_e_kpc", "intrinsic_n",
+    "intrinsic_axis_ratio", "intrinsic_pa_deg", "intrinsic_magnitude",
     "z_scale", "kpc_per_arcsec", "pixel_scale", "zeropoint", "magnitude_shift",
     "true_x", "true_y", "true_magnitude", "true_i_e", "true_r_e", "true_r_e_arcsec",
     "true_r_e_kpc", "true_n", "true_axis_ratio", "true_ellipticity", "true_pa_deg",
@@ -335,6 +338,7 @@ def _truth_row(
         "status": "skipped" if reason else "ok",
         "reason": reason or "",
         "intrinsic_r_e": row["r_e"],
+        "intrinsic_r_e_arcsec": row["r_e_arcsec"],
         "intrinsic_r_e_kpc": r_e_kpc,
         "intrinsic_n": n,
         "intrinsic_axis_ratio": axis_ratio,

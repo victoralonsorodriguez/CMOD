@@ -32,7 +32,8 @@ def _stage_a(program: str = "galfit", **changes: dict[float, dict[str, object]])
     for z in FRAMES:
         row: dict[str, object] = {
             "galaxy": "IC719", "filter": "F444W", "program": program, "stage": "A", "z": z,
-            "status": "ok", "suspect": "", "x": 177.0, "y": 159.0, "r_e": 40.0, "r_e_kpc": 4.0,
+            "status": "ok", "suspect": "", "x": 177.0, "y": 159.0, "r_e": 40.0, "r_e_arcsec": 8.0,
+            "r_e_kpc": 4.0,
             "n": 2.0, "axis_ratio": 0.5, "ellipticity": 0.5, "pa_deg": 30.0,
             "magnitude": 10.0 if program == "galfit" else math.nan,
             "i_e": math.nan if program == "galfit" else 50.0,
@@ -159,6 +160,10 @@ def test_z0_is_the_galaxy_at_its_local_redshift() -> None:
     assert local["truncated"] and local["true_flux_fraction"] < 0.5
     assert not table.loc[1.0, "truncated"]
     assert table.loc[1.0, "true_flux_fraction"] > 0.99
+    # same physical size; the angular size is the stage-A one only at the local redshift
+    assert (table["intrinsic_r_e_arcsec"] == 8.0).all()  # the cube is always at z_local
+    assert (table["true_r_e_kpc"] == table["intrinsic_r_e_kpc"]).all()
+    assert table.loc[1.0, "true_r_e_arcsec"] == pytest.approx(4 / kpc_per_arcsec(1.0))
 
 
 def test_flux_fraction_is_a_lower_bound_that_grows_with_the_image() -> None:

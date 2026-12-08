@@ -21,7 +21,7 @@ GRID = TargetGrid(pixel_scale=0.03, zeropoint=28.09, image_size=101)
 def test_galfit_cube_holds_the_injected_flux(tmp_path: Path) -> None:
     stage_a = pd.DataFrame([
         {"galaxy": "IC719", "filter": "F444W", "program": "galfit", "stage": "A", "z": z,
-         "status": "ok", "suspect": "", "r_e": 40.0, "r_e_kpc": 1.0, "n": 1.5,
+         "status": "ok", "suspect": "", "r_e": 40.0, "r_e_arcsec": 8.0, "r_e_kpc": 1.0, "n": 1.5,
          "axis_ratio": 0.7, "ellipticity": 0.3, "pa_deg": 20.0, "magnitude": 10.0,
          "i_e": math.nan}
         for z in (0.5, 1.0)
