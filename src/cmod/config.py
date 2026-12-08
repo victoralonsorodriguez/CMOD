@@ -29,7 +29,7 @@ from pydantic import (
 
 from cmod import catalogs
 from cmod.cosmology import DEFAULT_COSMOLOGY, Cosmology, RedshiftFrame
-from cmod.fitting import FitBackend
+from cmod.fitting import CentreMode, FitBackend
 from cmod.fitting.galfit import GalfitBackend, GalfitConstraints
 from cmod.fitting.imfit import INOUT_LIMITS, PSF_NAME, ImfitBackend, ImfitLimits, ImfitSetup
 from cmod.initial_conditions import ProfileFitSettings, manual_guess
@@ -89,7 +89,13 @@ class ImfitConfig(_Strict):
 
 
 class RunConfig(_Strict):
-    """Everything a run needs; the defaults reproduce the 2025 stage-A runs."""
+    """Everything a run needs; the defaults reproduce the 2025 stage-A runs except ``centre``
+    and ``peak_smoothing`` (``chained`` and ``null`` in 2025).
+
+    ``centre: chained`` gives the 2025 behaviour (the centre window follows the inout chain
+    and can drift by one window per frame); the default ``anchored`` keeps it around the z=0
+    centre in every frame; ``free`` leaves the centre unconstrained.
+    """
 
     # what to run
     name: str = Field(default="run", pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -113,8 +119,16 @@ class RunConfig(_Strict):
     # analysis (median_kernel and inout give the four modes of the bachelor thesis)
     median_kernel: PositiveInt | None = 3
     inout: bool = True
+    centre: CentreMode = "anchored"
     initial_conditions: Literal["isophotes", "catalog"] = "isophotes"
+    initial_fallback: bool = Field(
+        default=True,
+        description="if the isophotes fail: catalogue values, then moments, then a default start",
+    )
     crop_factor: PositiveInt = 10
+    peak_smoothing: PositiveFloat | None = Field(
+        default=3.0, description="sigma (px) of the smoothing before the z=0 maximum; null: 2025"
+    )
     ellipse: EllipseFitSettings = EllipseFitSettings()
     profile: ProfileFitSettings = ProfileFitSettings()
     psf: MoffatPsf | PsfFile = MoffatPsf()
@@ -159,22 +173,26 @@ class RunConfig(_Strict):
         """Settings of :func:`cmod.pipeline.run_cube` for one galaxy.
 
         With ``initial_conditions: catalog`` the z=0 start is the galaxy's ``manual_initial``
-        (``cmod/data/galaxies.yaml``) instead of the isophotes.
+        (``cmod/data/galaxies.yaml``) instead of the isophotes; with the isophotes, the same
+        values are the first fallback if they fail (``initial_fallback``).
         """
-        guess = None
-        if self.initial_conditions == "catalog":
-            manual = catalogs.galaxy_info(galaxy).manual_initial
-            guess = manual_guess(manual.r_e, manual.n, manual.axis_ratio, manual.pa_deg)
+        manual = catalogs.galaxy_info(galaxy).manual_initial
+        catalogue = manual_guess(manual.r_e, manual.n, manual.axis_ratio, manual.pa_deg)
+        guess = catalogue if self.initial_conditions == "catalog" else None
         return CubeSettings(
             pixel_scale=self.pixel_scale,
             zeropoint=self.zeropoint,
             median_kernel=self.median_kernel,
             crop_factor=self.crop_factor,
+            peak_smoothing=self.peak_smoothing,
             ellipse=self.ellipse,
             profile=self.profile,
             psf=self.psf.path if isinstance(self.psf, PsfFile) else self.psf,
             inout=self.inout,
+            centre=self.centre,
             initial_guess=guess,
+            fallback=self.initial_fallback,
+            fallback_guess=catalogue,
             max_frames=self.max_frames,
             keep_workdirs=self.keep_workdirs,
         )

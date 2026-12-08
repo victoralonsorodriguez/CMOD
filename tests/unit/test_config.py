@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -33,7 +34,12 @@ def _yaml(path: Path, text: str) -> Path:
 def test_defaults_reproduce_the_2025_runs() -> None:
     config = load_config()
     assert config == RunConfig()
-    assert config.cube_settings("M84") == CubeSettings()  # the pipeline's own 2025 defaults
+    settings = config.cube_settings("M84")
+    # the pipeline's own defaults, plus the catalogue values as the fallback of the isophotes
+    assert replace(settings, fallback_guess=None) == CubeSettings()
+    assert settings.fallback and settings.fallback_guess is not None
+    g = settings.fallback_guess
+    assert (g.sersic_re, g.sersic_n, g.axis_ratio, g.pa_deg) == (60, 3.0, 0.81, -52)
     assert config.psf == MoffatPsf()
     assert config.cosmology == Cosmology(h0=70, omega_m=0.3)
     assert config.imfit.inout_limits == INOUT_LIMITS

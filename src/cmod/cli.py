@@ -25,6 +25,7 @@ from rich.logging import RichHandler
 import cmod
 from cmod.config import ConfigError, RunConfig, dump_config, load_config, parse_override
 from cmod.cubes import CubeSearchError, find_cubes
+from cmod.fitting import CENTRE_MODES
 from cmod.progress import ProgressBars
 
 __all__ = ["main"]
@@ -51,6 +52,12 @@ def _add_config_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--filters", nargs="+", metavar="FILTER", help="e.g. F150W EucVISab")
     parser.add_argument("--programs", nargs="+", choices=["galfit", "imfit"])
     parser.add_argument("--max-frames", type=int, metavar="N", help="fit only the first N frames")
+    parser.add_argument(
+        "--centre",
+        choices=CENTRE_MODES,
+        help="centre window around the z=0 centre (anchored, default), the previous fit "
+        "(chained, 2025) or none (free)",
+    )
     parser.add_argument("--workers", type=int, metavar="N", help="cubes fitted in parallel")
     parser.add_argument("--raw-dir", type=Path, help="directory with one folder per galaxy")
     parser.add_argument("--runs-dir", type=Path, help="where run directories are created")
@@ -89,6 +96,7 @@ SHORTCUTS = {
     "filters": "filters",
     "programs": "programs",
     "max_frames": "max_frames",
+    "centre": "centre",
     "workers": "workers",
     "raw_dir": "raw_dir",
     "runs_dir": "runs_dir",

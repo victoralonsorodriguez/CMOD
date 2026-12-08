@@ -15,8 +15,11 @@ pixel_scale: 0.2
 zeropoint: 25.0
 median_kernel: 3
 inout: true
+centre: anchored
 initial_conditions: isophotes
+initial_fallback: true
 crop_factor: 10
+peak_smoothing: 3.0
 ellipse:
   sma: 50.0
   eps: 0.5

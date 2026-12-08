@@ -30,8 +30,16 @@ from astropy.io import fits
 from numpy.typing import NDArray
 
 from cmod import frames, photometry
-from cmod.fitting import FitBackend, FitError, FitResult, SersicModel
-from cmod.initial_conditions import InitialGuess, ProfileFitSettings, initial_guess
+from cmod.fitting import (
+    CENTRE_MODES,
+    CentreConstraint,
+    CentreMode,
+    FitBackend,
+    FitError,
+    FitResult,
+    SersicModel,
+)
+from cmod.initial_conditions import InitialGuess, ProfileFitSettings, initial_guess, manual_guess
 from cmod.isophotes import CentralPeak, EllipseFitSettings, central_peak, fit_isophotes
 from cmod.psf import MoffatPsf, build_moffat_psf, load_psf
 
@@ -62,18 +70,27 @@ class CubeError(RuntimeError):
 
 @dataclass(frozen=True)
 class CubeSettings:
-    """Settings of a stage-A run of one cube; the defaults reproduce the 2025 runs.
+    """Settings of a stage-A run of one cube; the defaults reproduce the 2025 runs except
+    ``centre`` (2025: ``chained``) and ``peak_smoothing`` (2025: ``None``).
 
     Attributes:
         pixel_scale: arcsec/pixel of the input cube.
         zeropoint: photometric zero point (mag).
         median_kernel: median-filter window, or ``None`` for no filter.
-        crop_factor: central region searched for the brightest pixel (``n // crop_factor``).
+        crop_factor: central region searched for the centre (``n // crop_factor``).
+        peak_smoothing: sigma (pixels) of the Gaussian smoothing before the maximum is looked
+            for (:func:`~cmod.isophotes.central_peak`); ``None`` is the 2025 brightest pixel.
         ellipse: isophote fit settings.
         profile: initial-conditions settings.
         psf: Moffat PSF to render, or the path of a PSF image.
         inout: start each frame from the previous best fit; if ``False``, every frame starts
             from the z=0 initial conditions (and is fitted with the z=0 limits).
+        centre: what the centre window is measured from (:class:`CentreConstraint`):
+            ``anchored`` to the z=0 centre (default), ``chained`` to each frame's initial value
+            (2025; lets the centre drift by one window per frame) or ``free``.
+        fallback: if the isophotes fail, start from ``fallback_guess``, else the moments of
+            the central source, else :data:`DEFAULT_START` (``False``: the cube fails, 2025).
+        fallback_guess: first fallback, the catalogue values of the galaxy.
         initial_guess: initial conditions given by hand; ``None`` computes them from the
             isophotes of the z=0 frame.
         max_frames: fit only the first frames (``None``: all of them).
@@ -84,15 +101,21 @@ class CubeSettings:
     zeropoint: float = 25.0
     median_kernel: int | None = 3
     crop_factor: int = 10
+    peak_smoothing: float | None = 3.0
     ellipse: EllipseFitSettings = field(default_factory=EllipseFitSettings)
     profile: ProfileFitSettings = field(default_factory=ProfileFitSettings)
     psf: MoffatPsf | Path = field(default_factory=MoffatPsf)
     inout: bool = True
+    centre: CentreMode = "anchored"
     initial_guess: InitialGuess | None = None
+    fallback: bool = True
+    fallback_guess: InitialGuess | None = None
     max_frames: int | None = None
     keep_workdirs: bool = False
 
     def __post_init__(self) -> None:
+        if self.centre not in CENTRE_MODES:
+            raise ValueError(f"unknown centre mode {self.centre!r}; use one of {CENTRE_MODES}")
         if self.max_frames is not None and self.max_frames < 1:
             raise ValueError(f"max_frames must be positive or None, got {self.max_frames}")
 
@@ -133,6 +156,72 @@ class CubeResult:
     guess: InitialGuess
     fits: list[FrameFit]
     settings: CubeSettings = field(default_factory=lambda: CubeSettings())
+    initial_conditions: str = "isophotes"
+    """Where the z=0 start came from: ``isophotes``, ``manual`` or ``fallback_<source>``."""
+
+
+DEFAULT_START = {"r_e_fraction": 0.1, "n": 2.0, "axis_ratio": 0.7, "pa_deg": 0.0}
+"""Last fallback of the z=0 start: R_e a tenth of the frame width, n = 2, q = 0.7, PA = 0."""
+
+
+def _moments_guess(frame: FloatArray) -> InitialGuess:
+    """z=0 start from the moments of the central source (as the stage-C ``moments`` start).
+
+    The MUSE frames carry no noise image: the detection threshold uses a sigma of 1 % of the
+    median of the frame, so the segment is the whole galaxy.
+    """
+    from cmod.recovery.starts import moments_start  # photutils segmentation, only if needed
+
+    valid = np.isfinite(frame)
+    if not (frame[valid] > 0).any():
+        raise ValueError("no positive pixels")
+    level = 0.01 * float(np.median(frame[valid & (frame > 0)]))
+    image = np.where(valid, frame, 0.0)
+    model = moments_start(image, np.full(frame.shape, level), 25.0, mask=(~valid).astype(np.int8))
+    if model.axis_ratio is None:  # complete() always sets it
+        raise ValueError("moments without an axis ratio")
+    return manual_guess(model.r_e, model.n, model.axis_ratio, model.pa_deg)
+
+
+def _default_guess(frame: FloatArray) -> InitialGuess:
+    d = DEFAULT_START
+    return manual_guess(d["r_e_fraction"] * frame.shape[1], d["n"], d["axis_ratio"], d["pa_deg"])
+
+
+def _z0_guess(
+    frame: FloatArray, peak: CentralPeak, settings: CubeSettings, cube_name: str, label: str
+) -> tuple[InitialGuess, str]:
+    """z=0 initial conditions and their source.
+
+    Given by hand (``manual``), else from the isophotes. If the isophotes fail and
+    ``settings.fallback`` is on, the chain goes on: the catalogue values of the galaxy
+    (``settings.fallback_guess``), the moments of the central source, and
+    :data:`DEFAULT_START`; the source is recorded as ``fallback_<source>``.
+
+    Raises:
+        CubeError: if the isophotes fail and the fallback is off.
+    """
+    if settings.initial_guess is not None:
+        return settings.initial_guess, "manual"
+    try:
+        return initial_guess(fit_isophotes(frame, peak, settings.ellipse), settings.profile), (
+            "isophotes"
+        )
+    except Exception as exc:  # isophotes and curve_fit raise several error types
+        if not settings.fallback:
+            raise CubeError(f"no initial conditions for {cube_name}: {exc}") from exc
+        failure = f"{type(exc).__name__}: {exc}"
+    if settings.fallback_guess is not None:
+        logger.warning("%s: isophotes failed (%s); z=0 start from the catalogue", label, failure)
+        return settings.fallback_guess, "fallback_catalog"
+    try:
+        guess = _moments_guess(frame)
+    except Exception as exc:  # photutils raises several error types
+        logger.warning("%s: isophotes failed (%s) and moments failed (%s); default z=0 start",
+                       label, failure, exc)  # fmt: skip
+        return _default_guess(frame), "fallback_default"
+    logger.warning("%s: isophotes failed (%s); z=0 start from the moments", label, failure)
+    return guess, "fallback_moments"
 
 
 def _read_cube(path: Path) -> tuple[FloatArray, fits.Header]:
@@ -201,15 +290,16 @@ def run_cube(
 
     first = frames.prepare_frame(counts[0], settings.median_kernel)
     try:
-        peak = central_peak(first, settings.crop_factor)
-        guess = settings.initial_guess or initial_guess(
-            fit_isophotes(first, peak, settings.ellipse), settings.profile
-        )
-    except Exception as exc:  # isophotes and curve_fit raise several error types
+        peak = central_peak(first, settings.crop_factor, settings.peak_smoothing)
+    except ValueError as exc:
         raise CubeError(f"no initial conditions for {cube_path.name}: {exc}") from exc
+    guess, source = _z0_guess(first, peak, settings, cube_path.name, label)
     start = initial = backend.first_model(guess, peak, float(np.nansum(first)))
-    logger.info("%-*s z=0 start %-11s %s", LABEL_WIDTH, f"{label}:",
-                f"({settings.initial_conditions})", start)  # fmt: skip
+    centre = CentreConstraint(
+        settings.centre, (initial.x, initial.y) if settings.centre == "anchored" else None
+    )
+    logger.info("%-*s z=0 start %-11s %s", LABEL_WIDTH, f"{label}:", f"({source})",
+                start)  # fmt: skip
 
     results: list[FrameFit] = []
     for index, z in enumerate(redshifts):
@@ -223,7 +313,9 @@ def run_cube(
         t0 = time.perf_counter()
         try:
             first_limits = index == 0 or not settings.inout
-            result = backend.fit(frame, header, start, first=first_limits, workdir=fit_dir)
+            result = backend.fit(
+                frame, header, start, first=first_limits, workdir=fit_dir, centre=centre
+            )
         except FitError as exc:
             seconds = time.perf_counter() - t0
             logger.warning("%s: z=%.2f fit failed: %s", label, z, exc)
@@ -238,4 +330,4 @@ def run_cube(
         if not settings.keep_workdirs:
             shutil.rmtree(fit_dir)
         report(index + 1, len(redshifts), z)
-    return CubeResult(cube_path, backend.name, STAGE, peak, guess, results, settings)
+    return CubeResult(cube_path, backend.name, STAGE, peak, guess, results, settings, source)
