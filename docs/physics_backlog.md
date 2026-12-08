@@ -69,9 +69,10 @@ Found during the migration:
   ~1e-6) give R_e = 100.0 px (the upper limit of the profile fit) and n = 2.25. GALFIT and
   IMFIT still converge to the same fit (ΔR_e ≈ 1e-3 px), but the bulge/disk decomposition
   is ill-conditioned (see also `sigma = ln(err)`). Revisit with the initial-geometry item.
-- **kpc scale with resampling.** `r_e_kpc` uses the constant local kpc/arcsec of each galaxy
-  (`cmod/data/galaxies.yaml`, the 2025 table). When the resize/resampling stage (C) is
-  implemented, the scale must follow the resolution of each frame (maintainer, 2026-11-20).
+- **kpc scale of the injected models.** Stage A uses the constant local kpc/arcsec of each
+  galaxy (the frames keep the galaxy's own distance). Stage B converts `r_e_kpc` to the
+  target grid with the scale at each frame's own z (`kpc_per_arcsec(z)`); see
+  [injection.md](injection.md).
 - The 2025 plots titled the Johnson U–K filters "SDSS" (`cmod/data/filters.yaml`, system
   `Johnson`); check whether that title is intended.
 - **Source of the kpc/arcsec scales (found 2026-11-20).** The 2025 table is NED's
@@ -94,8 +95,8 @@ Found during the migration:
   decided with the tutors (M84: 0.070 vs 0.093 kpc/arcsec with the default cosmology).
   Implemented in `cmod.cosmology` (`kpc_per_arcsec`, `scale_redshift`); the catalogue keeps
   `z_helio` and `cz_cmb`, no scales. The frame z applies
-  only where the frame is resampled to that z (stage C); at native resolution (stages A, B)
-  the pixels still subtend the galaxy's own distance, so the local scale is the right one.
+  only where the galaxy is moved to that z (stage B); at native resolution (stage A) the
+  pixels still subtend the galaxy's own distance, so the local scale is the right one.
 
 - The mean outer PA is a plain mean; it breaks if the PAs straddle the 0/180 wrap. Use a
   circular mean of `2·PA`.
@@ -124,12 +125,41 @@ Not migrated yet, must come back:
   parts of `py_isophote_fitting.py` and `py_initial_condition.py`) took a lot of work and have
   to be reproduced as a separate `cmod plot <run>` that reads the results table.
 
-## Stage C (resize to the apparent size at z): agreed so far (maintainer, 2026-11-20)
+## Stages B and C (synthetic injection and recovery): before any scientific result
 
-- Optional, independent of the median filter, the inout chain and the initial conditions;
-  without it every frame keeps the original size (stage A).
-- Without inout, each frame starts from the z = 0 initial conditions rescaled analytically to
-  its z (R_e and centre by the resize factor), not from the unscaled z = 0 values.
-- Everything that depends on the resize (PSF of the resized frames, flux conservation of the
-  resampling, the resize factor itself, median filter before or after) is designed when
-  stage C is implemented. The kpc scale is ready (`cosmology.scale_redshift`).
+Decided with the maintainer on 2026-12-08: the image resize of the former stage C is
+**abandoned**; the galaxies are moved to higher z as Sérsic models on a target telescope grid
+([injection.md](injection.md)). The values below are approved only for the proof of concept;
+each is configurable, recorded in the manifest and must be reviewed before any scientific
+result. Not to be solved during the implementation.
+
+1. **Polychronis' convention when shifting the spectrum** (amplitude and (1 + z) factor, f_λ
+   or f_ν). The magnitude law depends on it; provisional:
+   `m(z) = m_A(z) + 5 log10[D_L(z)/D_L(z_loc)] − 2.5 log10[(1 + z)/(1 + z_loc)]`, or `none`.
+2. **Photometric system of each cube** (`ab`, `ve` = Vega, and no suffix for JWST/HST: to be
+   confirmed).
+3. **Local redshift**: heliocentric, CMB frame or a redshift-independent distance.
+4. **MUSE PSF of stage A** (representativeness, variation with wavelength). Provisional: the
+   stacked MUSE PSF, not the Moffat used for parity.
+5. **Target PSF** (STPSF or empirical from the mosaic) and its sampling. Provisional: Gaussian,
+   FWHM 0.145″ for F444W.
+6. **Target pixel scale**: the native NIRCam LW scale is 0.063″; it must match the mosaic used.
+   Provisional: 0.03″/px.
+7. **Background**: field, selection of the cutouts, correlated noise of the drizzled mosaics,
+   and the Poisson noise of the galaxy itself (not added). Provisional: Gaussian white noise,
+   then cutouts of a real mosaic.
+8. **Formal criterion of a failed fit and of the limiting z**; afterwards, Fernando's fixed-n
+   strategy.
+9. **Hypotheses of the method**: one Sérsic component, no substructure, extrapolated beyond the
+   MUSE field, no evolution of the stellar populations.
+10. **Number of realizations and error bars**; Euclid and HST filters with their own
+    backgrounds and PSFs. Provisional: 5 realizations at z = 0.5, 1 and 2.
+11. **Inverse crime.** In a chain the same program renders and refits the model with the same
+    Sérsic definition, so the noiseless loop is optimistic. Possible check: render with one
+    program and refit with the other, as a diagnostic outside the pipeline.
+12. **Johnson filters (`*ve` cubes)** have no target instrument yet (pixel scale, PSF,
+    background); they stay in stage A until one is chosen.
+13. **Refit settings**: start from the truth perturbed with the seed, and constraints wider
+    than those of stage A; values to be justified.
+14. **Frames not injected**: failed stage-A fit, suspect parameters or a parameter on a limit
+    of the stage-A fit; check that the criterion does not remove the interesting frames.

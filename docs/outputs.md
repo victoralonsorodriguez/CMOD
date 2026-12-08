@@ -80,8 +80,8 @@ Notes on some columns:
   `PA − 180`).
 - **kpc scale.** At stage A the frames keep their native resolution, so every frame uses the
   scale of the galaxy's local redshift (`redshift_frame`, `cosmology` in the configuration;
-  `cmod.cosmology`). Once frames are resampled to their redshift (stage C), each frame will
-  use its own z, except z = 0, which keeps the local one.
+  `cmod.cosmology`). The injected models of stage B use the scale at each frame's own z
+  ([injection.md](injection.md)).
 
 ## Differences from the 2025 tables
 

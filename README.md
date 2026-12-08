@@ -26,6 +26,8 @@ the resolved configuration, a manifest with the provenance and the log.
 - [docs/outputs.md](docs/outputs.md): run directory, manifest and results columns.
 - [docs/pipeline.md](docs/pipeline.md): what each step does, modules, conventions,
   validation against the 2025 code.
+- [docs/injection.md](docs/injection.md): design of stages B and C (synthetic injection and
+  recovery).
 - [docs/physics_backlog.md](docs/physics_backlog.md): open physics questions and decisions.
 - [docs/roadmap.md](docs/roadmap.md): planned software features.
 - [legacy/README.md](legacy/README.md): the frozen 2025 code and how its oracles are made.

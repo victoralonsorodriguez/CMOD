@@ -8,16 +8,18 @@ step by step with a test against its outputs; deliberate differences are listed 
 
 CMOD (Papaderos, Östlin & Breda 2023) moves a local galaxy to higher redshift. The input cubes
 already hold one frame per simulated redshift with the chromatic effect (the rest-frame band
-seen through each filter). The package is organised by stages:
+seen through each filter), with no cosmological scaling. The package is organised by stages:
 
-| Stage | Adds | Status |
+| Stage | What | Status |
 | --- | --- | --- |
-| A | chromatic effect only, native resolution | implemented |
-| B | cosmological surface-brightness dimming | extension point |
-| C | resampling to the apparent size at each z | extension point |
-| D | instrument PSF and noise | extension point |
+| A | Sérsic fit of every frame, chromatic effect only, native resolution | implemented |
+| B.1 | Sérsic model from stage A on a target telescope grid (size, magnitude, PSF at each z) | designed |
+| B.2 | model injected into a real background of the target | designed |
+| C | refit of the synthetic images, comparison with the injected values | designed |
 
-Every row of the results carries its stage.
+Stages B and C replace the image resampling planned before (dimming, resampling, PSF and
+noise applied to the MUSE frames); their design is in [injection.md](injection.md). Every row
+of the results carries its stage.
 
 ## One cube, step by step (stage A)
 
