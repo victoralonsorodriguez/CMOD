@@ -6,6 +6,10 @@ moved to the frame's redshift on a target grid:
 - ``r_e_kpc`` from stage A (local scale of the galaxy), ``r_e_arcsec = r_e_kpc /
   kpc_per_arcsec(z)``, ``r_e = r_e_arcsec / pixel_scale`` of the target;
 - n, q and PA copied; centre at the central pixel of the target image;
+- the z = 0 frame is the galaxy at its own (local) redshift: scale and distance at ``z_local``
+  (``z_scale`` column), no magnitude shift. Nearby galaxies are much larger than the image
+  there; the light of the model outside the image is given by ``true_flux_fraction`` and
+  ``truncated`` flags the planes that lose more than 1 %;
 - total magnitude shifted by the magnitude law (:func:`magnitude_shift`).
 
 Frames that should not be injected (failed or suspect stage-A fit, a parameter on a limit of
@@ -21,7 +25,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import pandas as pd
-from scipy.special import gamma, gammaincinv
+from scipy.special import gamma, gammainc, gammaincinv
 
 from cmod.cosmology import DEFAULT_COSMOLOGY, Cosmology, kpc_per_arcsec, luminosity_distance_mpc
 from cmod.fitting.galfit import GalfitConstraints
@@ -36,6 +40,7 @@ __all__ = [
     "TargetGrid",
     "magnitude_shift",
     "select_redshifts",
+    "sersic_flux_fraction",
     "sersic_i_e",
     "sersic_total_flux",
     "stage_a_limits",
@@ -48,6 +53,9 @@ MagnitudeLaw = Literal["cosmological", "none"]
 Limits = Mapping[str, tuple[float, float]]
 """Absolute ``(low, high)`` range of each fitted parameter (results column names)."""
 
+TRUNCATION_LIMIT = 0.99
+"""A plane is ``truncated`` when the image holds less than this fraction of the model's light."""
+
 Z_DECIMALS = 2
 """Frame redshifts are ``round(k * CDELT3, 2)`` (:func:`cmod.frames.frame_redshifts`)."""
 
@@ -55,16 +63,17 @@ TRUTH_COLUMNS = (
     "galaxy", "filter", "program", "z", "status", "reason",
     "intrinsic_r_e", "intrinsic_r_e_kpc", "intrinsic_n", "intrinsic_axis_ratio",
     "intrinsic_pa_deg", "intrinsic_magnitude",
-    "kpc_per_arcsec", "pixel_scale", "zeropoint", "magnitude_shift",
+    "z_scale", "kpc_per_arcsec", "pixel_scale", "zeropoint", "magnitude_shift",
     "true_x", "true_y", "true_magnitude", "true_i_e", "true_r_e", "true_r_e_arcsec",
     "true_r_e_kpc", "true_n", "true_axis_ratio", "true_ellipticity", "true_pa_deg",
+    "true_flux_fraction", "truncated",
 )  # fmt: skip
 """Columns of the truth table, in order (``*_r_e`` in pixels of the grid of each stage)."""
 
 
 @dataclass(frozen=True)
 class RedshiftRange:
-    """Frames with ``low <= z <= high`` (and ``z > 0``), every ``step`` from the first one."""
+    """Frames with ``low <= z <= high``, every ``step`` from the first one."""
 
     low: float = 0.0
     high: float = math.inf
@@ -78,7 +87,7 @@ class RedshiftRange:
 
 
 RedshiftSelection = Literal["all"] | Sequence[float] | RedshiftRange
-"""Which stage-A frames are injected: every frame with z > 0, a list, or a range."""
+"""Which stage-A frames are injected: every frame, a list, or a range."""
 
 
 @dataclass(frozen=True)
@@ -114,15 +123,15 @@ def select_redshifts(
 
     Args:
         available: redshifts of the stage-A frames.
-        selection: ``"all"`` (every frame with z > 0), a list of redshifts (each must be a
+        selection: ``"all"`` (every frame, z = 0 included), a list of redshifts (each must be a
             frame), or a :class:`RedshiftRange`.
         z_step: redshift step of the cubes; a range step must be a multiple of it.
 
     Raises:
-        ValueError: for z <= 0 or a z that is not a frame in a list, a step that is not a
+        ValueError: for a z that is not a frame in a list, a step that is not a
             multiple of ``z_step``, or an empty selection.
     """
-    frames = sorted({round(float(z), Z_DECIMALS) for z in available if z > 0})
+    frames = sorted({round(float(z), Z_DECIMALS) for z in available if z >= 0})
     if isinstance(selection, str):
         if selection != "all":
             raise ValueError(f"unknown redshift selection {selection!r}")
@@ -139,9 +148,9 @@ def select_redshifts(
             chosen = [z for z in chosen if round((z - chosen[0]) / z_step) % every == 0]
     else:
         wanted = [round(float(z), Z_DECIMALS) for z in selection]
-        bad = [z for z in wanted if z <= 0 or z not in frames]
+        bad = [z for z in wanted if z not in frames]
         if bad:
-            raise ValueError(f"not stage-A frames with z > 0: {bad}")
+            raise ValueError(f"not stage-A frames: {bad}")
         chosen = sorted(set(wanted))
     if not chosen:
         raise ValueError("no stage-A frame selected")
@@ -190,6 +199,18 @@ def sersic_total_flux(i_e: float, r_e: float, n: float, axis_ratio: float) -> fl
 def sersic_i_e(total_flux: float, r_e: float, n: float, axis_ratio: float) -> float:
     """Surface brightness at R_e of a Sérsic profile with the given total flux."""
     return total_flux / sersic_total_flux(1.0, r_e, n, axis_ratio)
+
+
+def sersic_flux_fraction(half_size: float, r_e: float, n: float, axis_ratio: float) -> float:
+    """Fraction of a Sérsic profile's light inside a centred square of half-side ``half_size``.
+
+    Uses the light inside the ellipse of semi-major axis ``half_size``, which lies inside the
+    square whatever the PA, so it is a lower bound (exact for a circle in its inscribed
+    circle); NaN for invalid parameters.
+    """
+    if not (r_e > 0 and n > 0 and 0 < axis_ratio <= 1 and half_size > 0):
+        return math.nan
+    return float(gammainc(2 * n, _b_n(n) * (half_size / r_e) ** (1 / n)))
 
 
 def stage_a_limits(program: str) -> dict[str, tuple[float, float]]:
@@ -293,8 +314,9 @@ def _truth_row(
     cosmology: Cosmology,
     limits: Limits,
 ) -> dict[str, object]:
-    scale = kpc_per_arcsec(z, cosmology)
-    shift = magnitude_shift(z, z_local, law, cosmology)
+    z_scale = z if z > 0 else z_local  # nothing is at z = 0: the galaxy where it is
+    scale = kpc_per_arcsec(z_scale, cosmology)
+    shift = magnitude_shift(z_scale, z_local, law, cosmology)
     intrinsic_magnitude = _intrinsic_magnitude(row, stage_a_zeropoint)
     r_e_kpc = float(row["r_e_kpc"])  # type: ignore[arg-type]
     r_e_arcsec = r_e_kpc / scale
@@ -304,6 +326,7 @@ def _truth_row(
     flux = 10 ** (-0.4 * (magnitude - grid.zeropoint))
     reason = _skip_reason(row, limits)
     i_e = sersic_i_e(flux, r_e, n, axis_ratio) if reason is None else math.nan
+    fraction = sersic_flux_fraction((grid.image_size - 1) / 2, r_e, n, axis_ratio)
     return {
         "galaxy": row["galaxy"],
         "filter": row["filter"],
@@ -317,6 +340,7 @@ def _truth_row(
         "intrinsic_axis_ratio": axis_ratio,
         "intrinsic_pa_deg": row["pa_deg"],
         "intrinsic_magnitude": intrinsic_magnitude,
+        "z_scale": z_scale,
         "kpc_per_arcsec": scale,
         "pixel_scale": grid.pixel_scale,
         "zeropoint": grid.zeropoint,
@@ -332,4 +356,6 @@ def _truth_row(
         "true_axis_ratio": axis_ratio,
         "true_ellipticity": 1 - axis_ratio,
         "true_pa_deg": row["pa_deg"],
+        "true_flux_fraction": fraction,
+        "truncated": bool(fraction < TRUNCATION_LIMIT),
     }

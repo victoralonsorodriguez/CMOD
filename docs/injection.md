@@ -120,9 +120,11 @@ Behind one interface, `Background.cutout(shape, rng) → (image, sigma, mask)`:
   (28.09 at 0.03″/px).
 
 N realizations per z (`realizations`, default 1): the same model on a different piece of
-background (another noise draw, or another cutout of the mosaic). Realization k uses a
-generator seeded from the run seed, the galaxy, filter, program, z and k, so any image can be
-regenerated on its own. The seeds go to the table.
+background (another noise draw, or another cutout of the mosaic). Each plane has its own seed
+(`plane_seed`: the run seed, the galaxy, filter, z and k), so any plane can be regenerated on
+its own; the seeds go to the cube and the tables. The program is not part of the seed: the
+GALFIT and IMFIT chains of a cube get the same background, so they can be compared plane by
+plane. The model of each z is rendered once and reused by every realization.
 
 The synthetic image is `model + background`; the model has no Poisson noise of its own
 (backlog).
@@ -134,7 +136,7 @@ written (it is the input of stage C):
 
 ```
 synthetic/<galaxy>_<filter>_<program>_r00.fits
-  IMAGE    model + background, one plane per injected z          (the cube stage C fits)
+  IMAGE    (primary HDU) model + background, one plane per z     (the cube stage C fits)
   SIGMA    sigma map per plane
   MASK     mask per plane (non-zero = ignored), if the background has one
   MODEL    noiseless model per plane                             (to check the injection)
@@ -257,11 +259,10 @@ work/<galaxy>/<filter>/<program>/r00/z1.00/      C: fit directories (failed fits
 `cmod inject` runs B and C; they can also run apart (`cmod synth`, then `cmod recover` on a
 directory of synthetic cubes), e.g. to refit the same cubes with another start.
 
-Parallelism: unlike stage A (a cube is a chain of frames, run in order), the synthetic images
-are independent (except with `recovery.start: inout`, which chains the z of each (cube,
-program, realization)), so the unit of work is free: by default one task per (cube,
-program, z), with its realizations in order; it can be made finer (one task per realization)
-if that keeps the workers busier.
+Parallelism (`cmod.runtime.execute`): stage B runs one task per (cube, program), which
+renders the model of every z once and writes one synthetic cube per realization; stage C runs
+one task per synthetic cube, its planes in order (needed by `recovery.start: inout`; the other
+starts could go finer if the workers are idle).
 
 ## Results table
 
@@ -286,7 +287,9 @@ Keys: `galaxy`, `filter`, `program`, `z`, `realization`.
 | `cmod.psf` | target PSFs (analytic and file) |
 | `cmod.synthetic.truth` | B.1 truth table (pure): redshift selection, magnitude law, analytic Sérsic flux, skipped frames |
 | `cmod.synthetic.model` | model on the target grid (GALFIT `P) 1` or `makeimage`) |
-| `cmod.synthetic.background` | `Background` interface, `GaussianNoise`, `MosaicCutouts` |
+| `cmod.synthetic.background` | `Background` interface, `GaussianNoise` (done), `MosaicCutouts`; `plane_seed` |
+| `cmod.synthetic.cube` | synthetic cube in memory, FITS writer and reader (done) |
+| `cmod.synthetic.build` | stage B for one (cube, program): models once, one cube per realization (done) |
 | `cmod.recovery` | `starts` (`perturbed_truth` done; `moments`, `isophotes`, `inout` with milestone 4), `refit` (one image, sigma, mask, constraints of its own), results rows |
 | `cmod.inject` | orchestration of B and C and the `cmod inject` command |
 | `scripts/plot_injection.py` | intrinsic / injected / recovered against z |

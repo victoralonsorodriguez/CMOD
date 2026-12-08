@@ -171,3 +171,9 @@ result. Not to be solved during the implementation.
 15. **Size of the synthetic image.** The model is truncated at the image edges (301 px: n = 4
     with R_e = 16.6 px loses 3 % of its light). Check that the image is large enough at
     every z, or size it from R_e and n.
+16. **Size of the galaxy seen by MUSE.** Stage A fits the part of the galaxy inside the MUSE
+    field: M84 gets R_e ≈ 1.6–2.5 kpc, well below its catalogued size. The injected model is
+    that inner part, not the whole galaxy; state it, or compare with the literature R_e.
+17. **Noise level of the Gaussian background.** `sigma` is arbitrary until the real mosaic
+    (the demo uses 0.01 counts: M84 at z = 4.25 has a peak S/N ≈ 5). Calibrate it with the
+    depth of the target field.

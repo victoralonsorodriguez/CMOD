@@ -116,12 +116,14 @@ def test_imfit_limits_are_checked_on_the_ellipticity() -> None:
 
 
 def test_select_redshifts() -> None:
-    assert select_redshifts(FRAMES, "all") == FRAMES[1:]  # z = 0 has no counterpart
+    assert select_redshifts(FRAMES, "all") == FRAMES  # z = 0 is the galaxy at its local z
     assert select_redshifts(FRAMES, [2.0, 0.5, 0.5]) == [0.5, 2.0]
     assert select_redshifts(FRAMES, RedshiftRange(0.5, 1.0, 0.1)) == [0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
-    assert select_redshifts(FRAMES, RedshiftRange(high=0.15)) == [0.05, 0.1, 0.15]
+    assert select_redshifts(FRAMES, RedshiftRange(high=0.15)) == [0.0, 0.05, 0.1, 0.15]
     with pytest.raises(ValueError, match="not stage-A frames"):
         select_redshifts(FRAMES, [0.0, 3.0])
+    with pytest.raises(ValueError, match="not stage-A frames"):
+        select_redshifts(FRAMES, [-0.05])
     with pytest.raises(ValueError, match="multiple"):
         select_redshifts(FRAMES, RedshiftRange(step=0.07))
     with pytest.raises(ValueError, match="no stage-A frame"):
@@ -145,3 +147,24 @@ def test_truth_table_needs_one_galaxy_at_stage_a() -> None:
     with pytest.raises(ValueError, match="stage A"):
         truth_table(_stage_a().assign(stage="C"), "all", GRID, Z_LOCAL)
     assert truth_table(_stage_a().iloc[:0], "all", GRID, Z_LOCAL).empty
+
+
+def test_z0_is_the_galaxy_at_its_local_redshift() -> None:
+    table = truth_table(_stage_a(), [0.0, 1.0], GRID, Z_LOCAL).set_index("z")
+    local = table.loc[0.0]
+    assert local["z_scale"] == Z_LOCAL and table.loc[1.0, "z_scale"] == 1.0
+    assert local["magnitude_shift"] == 0.0 and local["true_magnitude"] == 10.0
+    assert local["true_r_e"] == pytest.approx(4 / kpc_per_arcsec(Z_LOCAL) / 0.03)
+    assert local["true_r_e"] > 800  # 4 kpc at ~31 Mpc: far larger than the 301 px image
+    assert local["truncated"] and local["true_flux_fraction"] < 0.5
+    assert not table.loc[1.0, "truncated"]
+    assert table.loc[1.0, "true_flux_fraction"] > 0.99
+
+
+def test_flux_fraction_is_a_lower_bound_that_grows_with_the_image() -> None:
+    from cmod.synthetic.truth import sersic_flux_fraction
+
+    assert sersic_flux_fraction(1e6, 10.0, 4.0, 0.5) == pytest.approx(1.0)
+    assert sersic_flux_fraction(10.0, 10.0, 1.0, 1.0) == pytest.approx(0.5)  # R_e: half light
+    assert sersic_flux_fraction(150, 16.6, 4.0, 1.0) < sersic_flux_fraction(300, 16.6, 4.0, 1.0)
+    assert math.isnan(sersic_flux_fraction(150, 0.0, 4.0, 1.0))
