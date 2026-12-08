@@ -71,7 +71,11 @@ frame is an error). `redshifts` takes:
   - `none`: `m(z) = m_A(z)` (size only).
 
   `m_A` is the stage-A magnitude in the cube's zeropoint; for the IMFIT chain it is computed
-  from I_e, R_e, n and q with the analytic Sérsic total flux.
+  from I_e, R_e, n and q with the analytic Sérsic total flux
+  (`F = 2π q R_e² I_e n e^{b_n} b_n^{−2n} Γ(2n)`). The truth also gives I_e on the target
+  grid (`true_i_e`, in counts of the target zeropoint), so both programs can render it.
+  Check on M84 F150W: the GALFIT magnitude and the one computed from the IMFIT fit agree
+  within 0.06 mag.
 - Centre: the central pixel of the target image, `(size + 1) / 2` in FITS pixels (the size is
   odd, so there is one central pixel).
 
@@ -238,7 +242,7 @@ Keys: `galaxy`, `filter`, `program`, `z`, `realization`.
 | `cmod.fitting.galfit` | model mode, sigma image, mask and configurable constraints; with the defaults it writes the same input files as now (oracle tests) |
 | `cmod.fitting.imfit` | `makeimage`, sigma image and mask, same rule |
 | `cmod.psf` | target PSFs (analytic and file) |
-| `cmod.synthetic.truth` | B.1 truth table (pure) |
+| `cmod.synthetic.truth` | B.1 truth table (pure): redshift selection, magnitude law, analytic Sérsic flux, skipped frames |
 | `cmod.synthetic.model` | `SersicSource`: model on the target grid |
 | `cmod.synthetic.background` | `Background` interface, `GaussianNoise`, `MosaicCutouts` |
 | `cmod.recovery` | starts (`moments`, `isophotes`, `perturbed_truth`, `inout`), refit, results rows |
@@ -251,13 +255,13 @@ Each ends with a review and a pull request from `feature/synthetic` (or a branch
 milestone); tolerances and details are decided as the milestones come.
 
 0. **Design** (this document), roadmap and backlog updated.
-1. **Truth table**, plus the `cmod.runtime` refactor. Test: 4 kpc at z = 1 and 0.03″/px ≈
-   16.6 px.
+1. **Truth table** (`cmod.synthetic.truth`, done). Test: 4 kpc at z = 1 and 0.03″/px ≈
+   16.6 px. The `cmod.runtime` refactor moves to milestone 4, where `cmod inject` needs it.
 2. **Model and target PSF.** Test: the flux of the noiseless model matches the requested
    magnitude.
 3. **Closed loop without noise.** The program recovers the injected parameters within a
    tolerance agreed then. If this fails, nothing else goes on.
-4. **End to end with Gaussian noise:** IC719, F444W, first z = 0.5, 1 and 2 with 5
+4. **End to end with Gaussian noise**, with the `cmod.runtime` refactor and `cmod inject`: IC719, F444W, first z = 0.5, 1 and 2 with 5
    realizations to check the machinery, then every frame up to z = 2 with the defaults, with
    the figure of the three curves. Stage A needs to reach z = 2 only (`max_frames: 41`) and uses the stacked MUSE
    PSF (`psf.path=data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits`).
