@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -14,6 +15,7 @@ from cmod.initial_conditions import InitialGuess, ProfileFit
 from cmod.isophotes import CentralPeak
 from cmod.pipeline import CubeResult, FrameFit
 from cmod.results import COLUMNS, cube_frame, fold_pa, frame_row, merge, read_results, write_results
+from cmod.synthetic.truth import sersic_total_flux
 
 START = SersicModel(x=0, y=0, r_e=1, n=1, pa_deg=0)
 GALFIT = FitResult(
@@ -101,6 +103,7 @@ def test_cube_frame_is_sorted_by_z_and_typed() -> None:
     assert list(df["status"]) == ["ok", "ok", "ok", "failed"]
     assert df["r_e"].dtype == "float64"
     assert pd.isna(df["r_e"].iloc[3])
+    assert set(df["centre"]) == {"anchored"}  # the setup of the cube (CubeSettings default)
 
 
 def test_cube_frame_of_an_empty_cube_keeps_the_columns() -> None:
@@ -152,3 +155,24 @@ def test_read_results_rejects_other_files(tmp_path: Path) -> None:
         read_results(tmp_path / "other.parquet")
     with pytest.raises(FileNotFoundError):
         read_results(tmp_path / "empty_dir_does_not_exist")
+
+
+def test_read_results_of_tables_before_the_centre_column(tmp_path: Path) -> None:
+    df = _cube("galfit", GALFIT).drop(columns="centre")
+    df.to_parquet(tmp_path / "M84.parquet")
+    assert list(read_results(tmp_path)["centre"]) == ["chained"]
+
+
+def test_the_other_photometric_parameter_is_derived_with_the_zero_point() -> None:
+    imfit_fit = FrameFit(0.05, "ok", START, IMFIT, None, 1.0)
+    row = frame_row(imfit_fit, "M84", "F150W", "imfit", "A", 0.2, 0.095, zeropoint=25.0)
+    flux = sersic_total_flux(25.3, 96.0, 2.5, 1 - 0.166)
+    assert row["magnitude"] == pytest.approx(25.0 - 2.5 * math.log10(flux))
+    assert math.isnan(float(row["magnitude_err"]))  # type: ignore[arg-type]  # derived
+    galfit_fit = FrameFit(0.05, "ok", START, GALFIT, None, 1.0)
+    row = frame_row(galfit_fit, "M84", "F150W", "galfit", "A", 0.2, 0.095, zeropoint=25.0)
+    back = sersic_total_flux(float(row["i_e"]), 88.0, 2.4, 0.83)  # type: ignore[arg-type]
+    assert 25.0 - 2.5 * math.log10(back) == pytest.approx(8.68)  # round trip
+    assert math.isnan(float(row["i_e_err"]))  # type: ignore[arg-type]
+    df = _cube("imfit", IMFIT)  # cube_frame passes the zero point of the cube settings
+    assert np.isfinite(df["magnitude"].iloc[0])
