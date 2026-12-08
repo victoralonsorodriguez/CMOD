@@ -17,16 +17,20 @@ Project status, code history and known bugs live in the maintainer's notes (outs
 
 1. **Physics is untouchable without approval.** Do not change cosmology, photometric
    conversions, PSF normalisation, resampling or dimming without explaining what changes and why
-   and getting the maintainer's OK. Branch `v2` first **migrates** the physics of the 2025 code;
-   fixes come afterwards, one piece at a time.
+   and getting the maintainer's OK. Stage A **migrated** the physics of the 2025 code (v2.0.0);
+   fixes come one piece at a time, each with its test.
 2. **`legacy/` is read-only.** It is run to produce oracles; it is never fixed. No formatter or
    hook touches it (excluded from ruff, mypy and pre-commit).
 3. **Nothing without a test.** Every migrated function has a test against the legacy output
    (the oracle).
 4. **Data stays out of git.** `data/` and `runs/` are ignored. Only tiny fixtures in
    `tests/data/` are committed. Never delete anything in `data/`.
-5. **Git:** work happens on `v2`; `main` and its tags are left alone. No commit without the
-   maintainer's review; no push, PR or history rewrite without permission.
+5. **Git:** `main` holds the released code (v2.0.0 on). Work happens on a branch from `main`
+   (`feature/<topic>`, `fix/<topic>`), merged through one pull request per milestone with green
+   CI; the maintainer merges, with a merge commit. Releases are `vX.Y.Z` tags (the package
+   version comes from them); milestone tags must not look like versions (e.g. `v2-stage-a`).
+   Tags `v1.x` and the history are never rewritten. No commit without the maintainer's review;
+   no push, PR, tag or release without permission.
 
 ## Stack and conventions
 
@@ -95,7 +99,7 @@ configs/           defaults, galaxy table, runs/*.yaml
 legacy/            frozen old code (read-only), see legacy/README.md
 scripts/           utilities (legacy reproduction, oracle comparison)
 data/              ignored: raw/<survey>/ (input cubes), oracle/ (references),
-                   legacy_runs_v1/ (outputs of the v1 code on main)
+                   legacy_runs_v1/ (outputs of the v1 code, tags v1.x)
 runs/              ignored: run outputs
 docs/              documentation and decisions
 ```

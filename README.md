@@ -3,8 +3,9 @@
 Morphological analysis (Sérsic fits with GALFIT / IMFIT) of local galaxies redshifted with
 the CMOD effect (Papaderos, Östlin & Breda 2023, A&A 673, A30).
 
-> **Branch `v2`: rebuild in progress.** The package is being rewritten from scratch and
-> validated against the 2024–2025 code frozen in `legacy/`. Version 1.x lives in `main`.
+> **Version 2.** Stage A (fits at the native MUSE resolution) is migrated from the 2024–2025
+> code frozen in `legacy/` and validated against it. Synthetic injection and recovery (stages B
+> and C) are in progress. Version 1.x remains in tags `v1.0.0`–`v1.2.0`.
 
 ## Quick start
 
