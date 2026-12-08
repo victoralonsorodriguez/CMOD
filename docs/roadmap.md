@@ -19,5 +19,8 @@ Features agreed or proposed that are not implemented yet. Physics changes go to
 - **Residual cubes.** Besides the synthetic cubes of stage B (designed), an optional cube of
   the stage-C residuals per (cube, program, realization), to inspect the refits as a data
   cube in DS9.
+- **GALFIT convolution box in stage C.** The refit convolves the whole 301 × 301 image
+  (~14 s per fit, ~10× IMFIT); a box of a few R_e + PSF would be much faster. Check that it
+  does not change the recovered values (it changes how the PSF is applied).
 - **`imfit.max_threads`.** IMFIT is OpenMP-enabled; with several cubes in parallel each IMFIT
   uses every core. Pass `--max-threads` to share them.

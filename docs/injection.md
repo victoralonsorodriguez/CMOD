@@ -281,13 +281,13 @@ Keys: `galaxy`, `filter`, `program`, `z`, `realization`.
 | Module | Content |
 | --- | --- |
 | `cmod.runtime` | shared by `cmod run` and `cmod inject`, moved out of `cmod.run`: run directory, manifest, run and cube logs, progress bars, worker pool (refactor, no change of behaviour) |
-| `cmod.fitting.galfit` | model mode, sigma image, mask and configurable constraints; with the defaults it writes the same input files as now (oracle tests) |
-| `cmod.fitting.imfit` | `makeimage`, sigma image and mask, same rule |
+| `cmod.fitting.galfit` | sigma image and mask options of `feedme_text` (defaults: the stage-A files, checked by the oracle tests) |
+| `cmod.fitting.imfit` | sigma image (`--noise`) and mask, and an I_e range relative to the start (`ImfitLimits.i_e_factor`); same rule |
 | `cmod.psf` | target PSFs (analytic and file) |
 | `cmod.synthetic.truth` | B.1 truth table (pure): redshift selection, magnitude law, analytic Sérsic flux, skipped frames |
 | `cmod.synthetic.model` | model on the target grid (GALFIT `P) 1` or `makeimage`) |
 | `cmod.synthetic.background` | `Background` interface, `GaussianNoise`, `MosaicCutouts` |
-| `cmod.recovery` | starts (`moments`, `isophotes`, `perturbed_truth`, `inout`), refit, results rows |
+| `cmod.recovery` | `starts` (`perturbed_truth` done; `moments`, `isophotes`, `inout` with milestone 4), `refit` (one image, sigma, mask, constraints of its own), results rows |
 | `cmod.inject` | orchestration of B and C and the `cmod inject` command |
 | `scripts/plot_injection.py` | intrinsic / injected / recovered against z |
 
@@ -301,8 +301,14 @@ milestone); tolerances and details are decided as the milestones come.
    16.6 px. The `cmod.runtime` refactor moves to milestone 4, where `cmod inject` needs it.
 2. **Model and target PSF** (`cmod.psf.target_psf`, `cmod.synthetic.model`, done). Test: the
    flux of the noiseless model matches the requested magnitude.
-3. **Closed loop without noise.** The program recovers the injected parameters within a
-   tolerance agreed then. If this fails, nothing else goes on.
+3. **Closed loop without noise** (`cmod.recovery`, done;
+   `tests/integration/test_recovery_closed_loop.py`, `--run-slow`). From the perturbed truth,
+   GALFIT and IMFIT recover the injected model exactly, to the precision they print (four
+   cases: R_e 5–30 px, n 1–4, q 0.3–0.83); the test tolerances are 1e-3 relative in R_e and
+   n, 1e-3 in q and magnitude, 0.1° in PA and 0.01 px in the centre. Exact recovery is the
+   inverse crime of a noiseless loop: it validates the conventions (centre, PA, magnitude,
+   I_e), not the method. Time per fit on 301 × 301 px: GALFIT ~14 s (convolution box = the
+   whole image), IMFIT ~1.5 s.
 4. **End to end with Gaussian noise**, with the `cmod.runtime` refactor and `cmod inject`: IC719, F444W, first z = 0.5, 1 and 2 with 5
    realizations to check the machinery, then every frame up to z = 2 with the defaults, with
    the figure of the three curves. Stage A needs to reach z = 2 only (`max_frames: 41`) and uses the stacked MUSE

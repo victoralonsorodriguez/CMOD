@@ -91,8 +91,20 @@ class GalfitSetup:
     """Constraints file name, relative to the working directory."""
 
 
-def feedme_text(input_image: str, output_image: str, setup: GalfitSetup, model: SersicModel) -> str:
-    """Content of a GALFIT input file fitting one Sérsic component, all parameters free."""
+def feedme_text(
+    input_image: str,
+    output_image: str,
+    setup: GalfitSetup,
+    model: SersicModel,
+    *,
+    sigma: str = "none",
+    mask: str = "none",
+) -> str:
+    """Content of a GALFIT input file fitting one Sérsic component, all parameters free.
+
+    ``sigma`` and ``mask`` are file names (``none``: GALFIT makes the sigma image from the
+    data and uses no mask, as in stage A).
+    """
     if model.magnitude is None or model.axis_ratio is None:
         raise ValueError("GALFIT needs the total magnitude and the axis ratio of the model")
     rows, cols = setup.shape
@@ -100,10 +112,10 @@ def feedme_text(input_image: str, output_image: str, setup: GalfitSetup, model: 
         "# IMAGE PARAMETERS\n"
         f" A) {input_image} # Input Data image (FITS file))\n"
         f" B) {output_image} # Name for the output image)\n"
-        " C) none # Noise image name (made from data if blank or 'none')\n"
+        f" C) {sigma} # Noise image name (made from data if blank or 'none')\n"
         f" D) {setup.psf} # Input PSF image and (optional) diffusion kernel\n"
         " E) 1 # PSF oversampling factor relative to data\n"
-        " F) none # Pixel mask (ASCII file or FITS file with non-0 values)\n"
+        f" F) {mask} # Pixel mask (ASCII file or FITS file with non-0 values)\n"
         f" G) {setup.constraints} # Parameter constraint file (ASCII)\n"
         f" H) 1\t\t{cols} 1\t\t{rows} # Image region to fit (xmin xmax ymin ymax)\n"
         f" I) {cols}\t\t{rows} # Size of convolution box (x y)\n"

@@ -163,7 +163,9 @@ result. Not to be solved during the implementation.
     background); they stay in stage A until one is chosen.
 13. **Refit settings**: blind start from the image moments by default (or isophotes, the
     perturbed truth, or an inout chain across z), and constraints wider than those of stage
-    A; values to be justified, and the four starts compared.
+    A; values to be justified, and the four starts compared. Provisional
+    (`cmod.recovery.refit`): centre ±3 px and magnitude ±3 of the start, n 0.2–8, R_e
+    0.3–1000 px, q ≥ 0.02 (IMFIT: ellipticity ≤ 0.98, I_e within ×1000 of the start).
 14. **Frames not injected**: failed stage-A fit, suspect parameters or a parameter on a limit
     of the stage-A fit; check that the criterion does not remove the interesting frames.
 15. **Size of the synthetic image.** The model is truncated at the image edges (301 px: n = 4

@@ -54,6 +54,8 @@ class ImfitLimits:
     i_e_low: float = 1
     i_e_offset: float = 50
     r_e: tuple[float, float] = (0, 200)
+    i_e_factor: float | None = None
+    """If set, I_e ranges over ``[I_e / factor, I_e * factor]`` instead of the 2025 limits."""
 
 
 INOUT_LIMITS = replace(ImfitLimits(), pa_deg=(1, 179), r_e=(1, 200))
@@ -72,6 +74,10 @@ class ImfitSetup:
     gain: float = 4.76
     readnoise: float = 5.0625
     sky: float = 100
+    noise: str | None = None
+    """Sigma image; when given, IMFIT takes the errors from it (no gain, read noise, sky)."""
+    mask: str | None = None
+    """Mask image (non-zero = ignored)."""
 
 
 def _range(low: float, high: float) -> str:
@@ -84,7 +90,10 @@ def config_text(galaxy: str, model: SersicModel, limits: ImfitLimits | None = No
         raise ValueError("IMFIT needs I_e and the ellipticity of the initial model")
     lim = limits or ImfitLimits()
     x, y = model.x, model.y
-    i_e_high = round(model.i_e + lim.i_e_offset, 3)
+    if lim.i_e_factor is None:
+        i_e_range = _range(lim.i_e_low, round(model.i_e + lim.i_e_offset, 3))
+    else:
+        i_e_range = _range(model.i_e / lim.i_e_factor, model.i_e * lim.i_e_factor)
     return (
         f"# Configuration file for the galaxy {galaxy}\n"
         f"X0    {format_number(x)}    "
@@ -95,7 +104,7 @@ def config_text(galaxy: str, model: SersicModel, limits: ImfitLimits | None = No
         f"PA    {format_number(model.pa_deg)}    {_range(*lim.pa_deg)}\n"
         f"ell    {format_number(model.ellipticity)}    {_range(*lim.ellipticity)}\n"
         f"n    {format_number(model.n)}    {_range(*lim.n)}\n"
-        f"I_e    {format_number(model.i_e)}    {_range(lim.i_e_low, i_e_high)}\n"
+        f"I_e    {format_number(model.i_e)}    {i_e_range}\n"
         f"r_e    {format_number(model.r_e)}    {_range(*lim.r_e)}\n"
     )
 
@@ -119,18 +128,24 @@ def inout_start(previous: SersicModel) -> SersicModel:
 def command(
     executable: str, image: str, config: str, setup: ImfitSetup, model_out: str, residual_out: str
 ) -> list[str]:
-    """IMFIT command line used in 2025 (``--save-model``/``--save-residual`` included)."""
+    """IMFIT command line (the 2025 one, ``--save-model``/``--save-residual`` included).
+
+    With a sigma image the errors come from it, instead of gain, read noise and sky.
+    """
+    errors = (
+        ["--noise", setup.noise]
+        if setup.noise is not None
+        else ["--gain", format_number(setup.gain), "--readnoise", format_number(setup.readnoise),
+              "--sky", format_number(setup.sky)]
+    )  # fmt: skip
+    mask = ["--mask", setup.mask] if setup.mask is not None else []
     return [
         executable,
         image,
         "-c",
         config,
-        "--gain",
-        format_number(setup.gain),
-        "--readnoise",
-        format_number(setup.readnoise),
-        "--sky",
-        format_number(setup.sky),
+        *errors,
+        *mask,
         "--psf",
         setup.psf,
         "--save-model",
