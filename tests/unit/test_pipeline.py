@@ -10,11 +10,14 @@ import pytest
 from astropy.io import fits
 from synthetic import FAST_ELLIPSE, FakeBackend, psf_file, write_cube
 
+from cmod.initial_conditions import manual_guess
+from cmod.isophotes import EllipseFitSettings
 from cmod.pipeline import CubeError, CubeSettings, run_cube
 
 
 def _settings(tmp_path: Path, **kwargs: object) -> CubeSettings:
-    return CubeSettings(ellipse=FAST_ELLIPSE, psf=psf_file(tmp_path), **kwargs)  # type: ignore[arg-type]
+    options: dict[str, object] = {"ellipse": FAST_ELLIPSE, "psf": psf_file(tmp_path)} | kwargs
+    return CubeSettings(**options)  # type: ignore[arg-type]
 
 
 def test_run_cube_chains_every_frame(tmp_path: Path) -> None:
@@ -94,3 +97,38 @@ def test_missing_initial_conditions_raise_cube_error(tmp_path: Path) -> None:
     fits.writeto(flat, np.full((2, 41, 41), 20.0, dtype=np.float32), header=header)
     with pytest.raises(CubeError, match="no initial conditions"):
         run_cube(flat, FakeBackend(), _settings(tmp_path), tmp_path / "work")
+
+
+def test_without_inout_every_frame_starts_from_the_z0_model(tmp_path: Path) -> None:
+    cube = write_cube(tmp_path / "cube.fits")
+    backend = FakeBackend(fail_at={1})
+    result = run_cube(cube, backend, _settings(tmp_path, inout=False), tmp_path / "work")
+
+    starts = [start for start, _, _ in backend.calls]
+    assert all(start == starts[0] for start in starts)
+    assert [first for _, first, _ in backend.calls] == [True] * 4  # z=0 limits for every frame
+    assert [f.status for f in result.fits] == ["ok", "failed", "ok", "ok"]
+    assert result.settings.mode == "medfilt"
+
+
+@pytest.mark.parametrize(
+    ("median_kernel", "inout", "mode"),
+    [(None, False, "original"), (3, False, "medfilt"), (None, True, "inout"),
+     (3, True, "medinout")],
+)  # fmt: skip
+def test_the_four_modes_of_the_thesis(median_kernel: int | None, inout: bool, mode: str) -> None:
+    assert CubeSettings(median_kernel=median_kernel, inout=inout).mode == mode
+
+
+def test_given_initial_conditions_skip_the_isophotes(tmp_path: Path) -> None:
+    cube = write_cube(tmp_path / "cube.fits")
+    guess = manual_guess(r_e=12.0, n=2.0, axis_ratio=0.7, pa_deg=-60.0)
+    settings = _settings(tmp_path, initial_guess=guess, ellipse=EllipseFitSettings(sma=-1.0))
+    backend = FakeBackend()
+    result = run_cube(cube, backend, settings, tmp_path / "work")  # sma=-1 would fail
+
+    first_start = backend.calls[0][0]
+    assert (first_start.r_e, first_start.n, first_start.pa_deg) == (12.0, 2.0, -60.0)
+    assert (first_start.x, first_start.y) == (35, 30)  # centre still from the brightest pixel
+    assert result.guess is guess
+    assert result.settings.initial_conditions == "manual"

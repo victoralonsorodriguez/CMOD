@@ -29,8 +29,10 @@ Every row of the results carries its stage.
 2. **Frames** (`cmod.frames`). Frame k is at `z = round(k · CDELT3, 2)`. Each frame goes
    through a 3×3 median filter (`median_kernel`, optional), which smooths the constant
    Voronoi cells.
-3. **Initial conditions from the z = 0 frame** (`cmod.isophotes`,
-   `cmod.initial_conditions`):
+3. **Initial conditions of the z = 0 frame** (`cmod.isophotes`, `cmod.initial_conditions`).
+   With `initial_conditions: catalog` they are the hand-set values of the galaxy (R_e, n, q,
+   PA; the centre is still the brightest pixel, and IMFIT starts I_e at a fifth of the peak);
+   by default they come from the isophotes:
    - centre: the brightest pixel in the central `1/crop_factor` of the frame;
    - elliptical isophotes (photutils) with the centre fixed, trying the initial position
      angles in order until one converges;
@@ -43,12 +45,14 @@ Every row of the results carries its stage.
 5. **Fits** (`cmod.fitting`). One Sérsic component per frame, in a directory of its own
    (`cwd` of the program, with a timeout):
    - z = 0 starts from the initial conditions;
-   - every later frame starts from the best fit of the previous one (*inout* chain), with
-     the program's rules (`GalfitBackend.next_model`, `ImfitBackend.next_model`);
+   - with `inout: true` (default) every later frame starts from the best fit of the previous
+     one, with the program's rules (`GalfitBackend.next_model`, `ImfitBackend.next_model`);
+     with `inout: false` every frame starts from the same z = 0 initial conditions, with the
+     z = 0 limits;
    - GALFIT: total magnitude, R_e, n, q, PA, with the constraints file of 2025;
    - IMFIT: I_e, R_e, n, ellipticity, PA, with parameter limits (wider at z = 0) and the
      2025 gain, read noise and sky;
-   - a failed fit is recorded and the chain continues from the last good start.
+   - a failed fit is recorded; with inout the chain continues from the last good start.
 6. **Results** (`cmod.results`). One row per frame, the kpc scale from `cmod.cosmology`
    (see [outputs.md](outputs.md)).
 

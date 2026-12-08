@@ -1,4 +1,4 @@
-"""Results tables: one row per (galaxy, filter, program, stage, z), one file per galaxy.
+"""Results tables: one row per frame and analysis setup, one file per galaxy.
 
 Migrated from ``galfit_create_dataframe``/``imfit_create_dataframe`` in
 ``legacy/master_2025/py_dataframe.py``. Differences from the 2025 CSVs, all on purpose:
@@ -11,6 +11,9 @@ Migrated from ``galfit_create_dataframe``/``imfit_create_dataframe`` in
   ``PA - 180``, which matches only for PA > 90);
 - derived values are not rounded (2025 rounded arcsec and kpc to 3 decimals);
 - failed fits are rows with ``status = "failed"`` and their error message;
+- the analysis setup is in the rows: ``mode`` (original, medfilt, inout, medinout, as in the
+  bachelor thesis) and ``initial_conditions`` (isophotes or manual), so tables of different
+  runs can be put together;
 - each file carries its provenance (code version, commit, input sizes and dates).
 
 The kpc scale is an input of each row; :mod:`cmod.cosmology` says which redshift it comes
@@ -47,11 +50,12 @@ __all__ = [
 PARAMETERS = ("x", "y", "magnitude", "i_e", "r_e", "n", "axis_ratio", "ellipticity", "pa_deg")
 """Fitted parameters; each has a ``<name>_err`` column."""
 
-KEYS = ("galaxy", "filter", "program", "stage", "z")
+KEYS = ("galaxy", "filter", "program", "stage", "mode", "initial_conditions", "z")
 """Columns that identify a row."""
 
 COLUMNS = (
-    "galaxy", "filter", "system", "wavelength", "program", "stage", "z", "status", "error",
+    "galaxy", "filter", "system", "wavelength", "program", "stage", "mode",
+    "initial_conditions", "z", "status", "error",
     *(c for p in PARAMETERS for c in (p, f"{p}_err")),
     "r_e_arcsec", "r_e_arcsec_err", "kpc_per_arcsec", "r_e_kpc", "r_e_kpc_err",
     "chi2", "chi2_nu", "suspect", "flags", "seconds",
@@ -59,7 +63,19 @@ COLUMNS = (
 """Columns of a results table, in order (``wavelength`` in Å)."""
 
 TEXT_COLUMNS = frozenset(
-    {"galaxy", "filter", "system", "program", "stage", "status", "error", "suspect", "flags"}
+    {
+        "galaxy",
+        "filter",
+        "system",
+        "program",
+        "stage",
+        "mode",
+        "initial_conditions",
+        "status",
+        "error",
+        "suspect",
+        "flags",
+    }
 )
 """Columns holding text; all the others are floats."""
 
@@ -100,8 +116,12 @@ def frame_row(
     stage: str,
     pixel_scale: float,
     kpc_per_arcsec: float,
+    mode: str = "medinout",
+    initial_conditions: str = "isophotes",
 ) -> dict[str, object]:
     """One results row for one fitted (or failed) frame.
+
+    ``mode`` and ``initial_conditions`` describe the analysis setup (defaults: as in 2025).
 
     Raises:
         KeyError: if the filter is not in the catalogue (``cmod/data/filters.yaml``).
@@ -114,6 +134,8 @@ def frame_row(
         "wavelength": info.wavelength,
         "program": program,
         "stage": stage,
+        "mode": mode,
+        "initial_conditions": initial_conditions,
         "z": frame_fit.z,
         "status": frame_fit.status,
         "error": frame_fit.error or "",
@@ -151,8 +173,19 @@ def cube_frame(
     result: CubeResult, galaxy: str, filter_name: str, pixel_scale: float, kpc_per_arcsec: float
 ) -> pd.DataFrame:
     """Results of one cube, one row per frame, sorted by z."""
+    setup = result.settings
     rows = [
-        frame_row(f, galaxy, filter_name, result.backend, result.stage, pixel_scale, kpc_per_arcsec)
+        frame_row(
+            f,
+            galaxy,
+            filter_name,
+            result.backend,
+            result.stage,
+            pixel_scale,
+            kpc_per_arcsec,
+            mode=setup.mode,
+            initial_conditions=setup.initial_conditions,
+        )
         for f in sorted(result.fits, key=lambda f: f.z)
     ]
     return _frame(rows)

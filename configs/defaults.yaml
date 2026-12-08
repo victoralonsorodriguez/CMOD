@@ -14,6 +14,8 @@ keep_workdirs: false
 pixel_scale: 0.2
 zeropoint: 25.0
 median_kernel: 3
+inout: true
+initial_conditions: isophotes
 crop_factor: 10
 ellipse:
   sma: 50.0

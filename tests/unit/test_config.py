@@ -33,7 +33,7 @@ def _yaml(path: Path, text: str) -> Path:
 def test_defaults_reproduce_the_2025_runs() -> None:
     config = load_config()
     assert config == RunConfig()
-    assert config.cube_settings() == CubeSettings()  # the pipeline's own 2025 defaults
+    assert config.cube_settings("M84") == CubeSettings()  # the pipeline's own 2025 defaults
     assert config.psf == MoffatPsf()
     assert config.cosmology == Cosmology(h0=70, omega_m=0.3)
     assert config.imfit.inout_limits == INOUT_LIMITS
@@ -116,9 +116,9 @@ def test_psf_file_goes_to_the_pipeline(tmp_path: Path) -> None:
     psf.write_bytes(b"")
     config = load_config(overrides=[{"psf": {"path": str(psf)}}])
     assert config.psf == PsfFile(path=psf)
-    assert config.cube_settings().psf == psf
+    assert config.cube_settings("M84").psf == psf
     moffat = load_config(overrides=[{"psf": {"fwhm": 3.0, "beta": 2.0}}])
-    assert moffat.cube_settings().psf == MoffatPsf(fwhm=3.0, beta=2.0)
+    assert moffat.cube_settings("M84").psf == MoffatPsf(fwhm=3.0, beta=2.0)
 
 
 def test_backends_get_their_settings() -> None:
@@ -138,3 +138,16 @@ def test_backends_get_their_settings() -> None:
     assert isinstance(imfit, ImfitBackend)
     assert (imfit.galaxy, imfit.setup.gain, imfit.executable) == ("M84", 1.0, "/opt/imfit")
     assert imfit.setup.psf == "psf.fits"
+
+
+def test_modes_and_catalog_initial_conditions() -> None:
+    config = load_config(overrides=[{"inout": False, "median_kernel": None}])
+    settings = config.cube_settings("M84")
+    assert (settings.inout, settings.median_kernel, settings.mode) == (False, None, "original")
+    assert settings.initial_guess is None
+    catalog = load_config(overrides=[{"initial_conditions": "catalog"}]).cube_settings("M84")
+    assert catalog.initial_conditions == "manual"
+    assert catalog.initial_guess is not None
+    assert (catalog.initial_guess.sersic_re, catalog.initial_guess.pa_deg) == (60, -52)
+    with pytest.raises(ConfigError, match="initial_conditions"):
+        load_config(overrides=[{"initial_conditions": "file"}])

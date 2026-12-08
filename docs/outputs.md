@@ -33,8 +33,10 @@ work/<galaxy>/<filter>/<program>/
 
 ## Results tables
 
-One row per galaxy, filter, program, stage and redshift (the key columns). A galaxy's file
-holds every filter, program and stage of the run, sorted by the keys. Read them with
+One row per galaxy, filter, program, stage, mode, initial conditions and redshift (the key
+columns). A galaxy's file holds every filter and program of the run, sorted by the keys; as the
+analysis setup is in the rows, tables of different runs (e.g. the four modes) can be
+concatenated and compared. Read them with
 `cmod.results.read_results(path)`, which also checks the columns and returns the provenance in
 `df.attrs["provenance"]`. Each parquet file carries the provenance in its schema metadata
 (key `cmod`): code version, commit, creation time and the size and date of its input cubes.
@@ -44,6 +46,8 @@ holds every filter, program and stage of the run, sorted by the keys. Read them 
 | `galaxy`, `filter` | | names as in the catalogues |
 | `system`, `wavelength` | Å | photometric system and reference wavelength of the filter (SVO) |
 | `program`, `stage` | | `galfit`/`imfit`; CMOD stage (`A`) |
+| `mode` | | `original`, `medfilt`, `inout` or `medinout` (median filter × inout chain) |
+| `initial_conditions` | | `isophotes` or `manual` (hand-set values from the catalogue) |
 | `z` | | simulated redshift of the frame |
 | `status`, `error` | | `ok` or `failed`; the error message of a failed fit |
 | `x`, `y` | pixel | centre, in the coordinates of the fitting program (see below) |

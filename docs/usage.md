@@ -42,8 +42,28 @@ everything, worker processes included, to `cmod.log` (DEBUG). `-v` shows the deb
 the library warnings on the console too.
 
 Every selected cube is fitted with every selected program. Cubes run in parallel with
-`--workers N` (one process per cube); the frames of a cube are always fitted in order, each one
-starting from the best fit of the previous frame (the *inout* chain).
+`--workers N` (one process per cube); the frames of a cube are fitted in order.
+
+Three analysis options are independent of each other:
+
+| Option | Default | Alternative |
+| --- | --- | --- |
+| `median_kernel` | `3`: 3×3 median filter on every frame | `null`: no filter |
+| `inout` | `true`: each frame starts from the best fit of the previous one | `false`: every frame starts from the z = 0 initial conditions |
+| `initial_conditions` | `isophotes`: computed from the z = 0 isophotes | `catalog`: the hand-set values of the galaxy (`manual_initial` in `galaxies.yaml`) |
+
+The first two give the four modes of the bachelor thesis, recorded in the `mode` column of the
+results:
+
+| | `inout: false` | `inout: true` |
+| --- | --- | --- |
+| `median_kernel: null` | `original` | `inout` |
+| `median_kernel: 3` | `medfilt` | `medinout` (default) |
+
+```bash
+uv run cmod run run.yaml --set inout=false --set median_kernel=null   # original
+uv run cmod run run.yaml --set initial_conditions=catalog
+```
 
 A fit that fails stays in the results with `status = failed` and its error, and the chain goes
 on from the last good start. A cube that cannot be processed at all (unreadable file, no
@@ -101,6 +121,8 @@ are relative to the current directory. The resolved configuration is saved in ev
 | `keep_workdirs` | `false` | keep every fit directory (by default only failed ones) |
 | `pixel_scale`, `zeropoint` | `0.2`, `25.0` | arcsec/pixel and zero point of the input cubes |
 | `median_kernel` | `3` | median-filter window (odd), `null` for no filter |
+| `inout` | `true` | start each frame from the previous best fit (`false`: from the z = 0 start) |
+| `initial_conditions` | `isophotes` | z = 0 start from the isophotes, or `catalog` (hand-set values) |
 | `crop_factor` | `10` | the centre is the brightest pixel of the central `1/crop_factor` |
 | `ellipse` | 2025 values | isophote fit (`sma`, `eps`, `initial_pa_deg`, `step`, …) |
 | `profile` | 2025 values | Sérsic + exponential profile fit for the initial conditions |
@@ -119,9 +141,9 @@ Some defaults are under review (PSF, IMFIT noise settings, cosmology, redshift f
 from pathlib import Path
 from cmod.results import read_results
 
-df = read_results(Path("runs/20261120_162228_quick/results"))   # every galaxy, one table
+df = read_results(Path("runs/20261120_162228_quick/results"))  # every galaxy, one table
 m84 = df[(df.filter == "F150W") & (df.program == "galfit")]
-df.attrs["provenance"]["M84"]                                     # version, commit, inputs
+df.attrs["provenance"]["M84"]  # version, commit, inputs
 ```
 
 The columns are described in [outputs.md](outputs.md).

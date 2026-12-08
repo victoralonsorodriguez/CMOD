@@ -136,7 +136,8 @@ def run_task(task: CubeTask, config: RunConfig) -> CubeOutcome:
     logger.info("%s: starting", task.label)
     try:
         backend = config.backend(task.program, task.cube.galaxy)
-        result = run_cube(task.cube.path, backend, config.cube_settings(), task.workdir)
+        settings = config.cube_settings(task.cube.galaxy)
+        result = run_cube(task.cube.path, backend, settings, task.workdir)
         table = cube_frame(
             result,
             task.cube.galaxy,

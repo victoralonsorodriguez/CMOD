@@ -32,7 +32,7 @@ from cmod.cosmology import DEFAULT_COSMOLOGY, Cosmology, RedshiftFrame
 from cmod.fitting import FitBackend
 from cmod.fitting.galfit import GalfitBackend, GalfitConstraints
 from cmod.fitting.imfit import INOUT_LIMITS, PSF_NAME, ImfitBackend, ImfitLimits, ImfitSetup
-from cmod.initial_conditions import ProfileFitSettings
+from cmod.initial_conditions import ProfileFitSettings, manual_guess
 from cmod.isophotes import EllipseFitSettings
 from cmod.pipeline import CubeSettings
 from cmod.psf import MoffatPsf
@@ -110,8 +110,10 @@ class RunConfig(_Strict):
     pixel_scale: PositiveFloat = Field(default=0.2, description="arcsec/pixel")
     zeropoint: float = 25.0
 
-    # analysis
+    # analysis (median_kernel and inout give the four modes of the bachelor thesis)
     median_kernel: PositiveInt | None = 3
+    inout: bool = True
+    initial_conditions: Literal["isophotes", "catalog"] = "isophotes"
     crop_factor: PositiveInt = 10
     ellipse: EllipseFitSettings = EllipseFitSettings()
     profile: ProfileFitSettings = ProfileFitSettings()
@@ -153,8 +155,16 @@ class RunConfig(_Strict):
             raise ValueError(f"the median-filter window must be odd, got {value}")
         return value
 
-    def cube_settings(self) -> CubeSettings:
-        """Settings of :func:`cmod.pipeline.run_cube`."""
+    def cube_settings(self, galaxy: str) -> CubeSettings:
+        """Settings of :func:`cmod.pipeline.run_cube` for one galaxy.
+
+        With ``initial_conditions: catalog`` the z=0 start is the galaxy's ``manual_initial``
+        (``cmod/data/galaxies.yaml``) instead of the isophotes.
+        """
+        guess = None
+        if self.initial_conditions == "catalog":
+            manual = catalogs.galaxy_info(galaxy).manual_initial
+            guess = manual_guess(manual.r_e, manual.n, manual.axis_ratio, manual.pa_deg)
         return CubeSettings(
             pixel_scale=self.pixel_scale,
             zeropoint=self.zeropoint,
@@ -163,6 +173,8 @@ class RunConfig(_Strict):
             ellipse=self.ellipse,
             profile=self.profile,
             psf=self.psf.path if isinstance(self.psf, PsfFile) else self.psf,
+            inout=self.inout,
+            initial_guess=guess,
             max_frames=self.max_frames,
             keep_workdirs=self.keep_workdirs,
         )

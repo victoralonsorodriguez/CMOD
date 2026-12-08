@@ -110,6 +110,7 @@ def test_initial_guess_rounds_and_converts_the_pa() -> None:
     assert guess.axis_ratio == 0.8
     assert guess.isophote_pa_deg == pytest.approx(40.0)
     assert guess.pa_deg == -50.0  # 40 deg from +x is -50 deg from +y
+    assert guess.profile is not None
     assert guess.sersic_n == round(guess.profile.sersic_n, 3)
     assert guess.sersic_re == round(guess.profile.sersic_re, 3)
     assert guess.sersic_ie == round(guess.profile.sersic_ie, 3)
@@ -140,3 +141,14 @@ def test_initial_guess_averages_only_the_outer_isophotes_and_ignores_nan() -> No
     table["ellipticity"][:break_index] = 0.9  # inner values must not count
     table["ellipticity"][-1] = np.nan
     assert ic.initial_guess(table).ellipticity == 0.2
+
+
+def test_manual_guess() -> None:
+    guess = ic.manual_guess(r_e=60, n=3.0, axis_ratio=0.81, pa_deg=-52)
+    assert (guess.sersic_re, guess.sersic_n, guess.axis_ratio, guess.pa_deg) == (60, 3, 0.81, -52)
+    assert guess.ellipticity == 0.19
+    assert guess.profile is None
+    assert math.isnan(guess.sersic_ie)  # unknown: IMFIT starts from a fifth of the peak
+    assert ic.manual_guess(r_e=60, n=3, axis_ratio=0.8, pa_deg=100).pa_deg == -80
+    with pytest.raises(ValueError, match="manual"):
+        ic.manual_guess(r_e=60, n=3, axis_ratio=1.5, pa_deg=0)

@@ -38,8 +38,8 @@ Found during the migration:
   masked, or ignore the padding.
 - The median filter cannot be switched off: `py_analysis.py` applies it when
   `'--inout' not in argv or '--original' not in argv`, which is true unless both flags are
-  given. The new package filters by default, as in practice in 2025; `frames.prepare_frame`
-  takes `median_kernel=None` to switch it off (to be exposed in the run config).
+  given. The new package filters by default, as in practice in 2025, and `median_kernel: null`
+  switches it off (done; with `inout` it gives the four modes of the bachelor thesis).
 - **Weights of the profile fits.** `py_initial_condition.py` passes `sigma = ln(intens_err)`
   to `curve_fit`; the error of `ln I` is `intens_err / intens`. `ln(err)` is even negative
   when `err < 1`. Kept in `cmod.initial_conditions` for parity.
@@ -123,3 +123,13 @@ Not migrated yet, must come back:
   `py_plot_images.py`, `py_plot_profiles.py`, `py_plot_configration.py` and the plotting
   parts of `py_isophote_fitting.py` and `py_initial_condition.py`) took a lot of work and have
   to be reproduced as a separate `cmod plot <run>` that reads the results table.
+
+## Stage C (resize to the apparent size at z): agreed so far (maintainer, 2026-11-20)
+
+- Optional, independent of the median filter, the inout chain and the initial conditions;
+  without it every frame keeps the original size (stage A).
+- Without inout, each frame starts from the z = 0 initial conditions rescaled analytically to
+  its z (R_e and centre by the resize factor), not from the unscaled z = 0 values.
+- Everything that depends on the resize (PSF of the resized frames, flux conservation of the
+  resampling, the resize factor itself, median filter before or after) is designed when
+  stage C is implemented. The kpc scale is ready (`cosmology.scale_redshift`).

@@ -9,11 +9,8 @@ Features agreed or proposed that are not implemented yet. Physics changes go to
   the same directory and write `results/` at the end. Replaces the 2025 `-vconti` option.
 - **`cmod plot RUN_DIR`.** Reproduce the 2025 figures from `results/` (the plot labels and
   system titles are already in `cmod/data/filters.yaml`).
-- **Chain mode without inout** (2025 `-am original`/`medfilt`): every frame starts from the
-  z = 0 initial model instead of the previous best fit.
-- **Initial conditions from the catalogue** (2025 `-ic`): start from `manual_initial` in
-  `galaxies.yaml` instead of the isophotes.
 - **The stacked MUSE PSF as a named option** instead of a path (`--set psf.path=...` today).
+- **Initial conditions from a file** (2025 `-ic <path>`), besides isophotes and catalogue.
 - **Resampled frames as a FITS cube (with stage C).** When the resize to the apparent size
   at each z exists, write the frames actually fitted as one FITS cube per input cube (frame
   k = redshift k, with the z step and pixel scale per frame in the header), so they can be

@@ -31,6 +31,7 @@ __all__ = [
     "ProfileFitSettings",
     "fit_profile",
     "initial_guess",
+    "manual_guess",
     "photutils_to_fit_pa",
     "sersic_b_n",
 ]
@@ -202,13 +203,19 @@ def fit_profile(
 class InitialGuess:
     """Initial conditions of the z=0 Sérsic fit, rounded as in 2025.
 
+    Built from the isophotes (:func:`initial_guess`) or given by hand (:func:`manual_guess`);
+    the values that only the isophotes provide are then ``None`` / NaN.
+
     Attributes:
+        profile: the profile decomposition (``None`` for a manual guess).
+        sersic_ie: intensity at R_e in counts (NaN if unknown: IMFIT then starts from a fifth
+            of the peak value).
         isophote_pa_deg: mean PA of the outer isophotes, photutils convention (degrees,
             counter-clockwise from +x), unrounded.
-        pa_deg: the same PA in the GALFIT/IMFIT convention (:func:`photutils_to_fit_pa`).
+        pa_deg: the PA in the GALFIT/IMFIT convention (counter-clockwise from +y).
     """
 
-    profile: ProfileFit
+    profile: ProfileFit | None
     sersic_n: float
     sersic_re: float
     sersic_ie: float
@@ -239,6 +246,35 @@ def photutils_to_fit_pa(pa_deg: float) -> float:
     """
     from_y_axis = pa_deg - 90
     return (from_y_axis + 90) % 180 - 90
+
+
+def manual_guess(r_e: float, n: float, axis_ratio: float, pa_deg: float) -> InitialGuess:
+    """Initial conditions given by hand (e.g. ``manual_initial`` in the galaxy catalogue).
+
+    Args:
+        r_e: effective radius in pixels.
+        n: Sérsic index.
+        axis_ratio: b/a.
+        pa_deg: position angle, counter-clockwise from +y (GALFIT/IMFIT convention).
+
+    Raises:
+        ValueError: if a value is out of range.
+    """
+    if not (r_e > 0 and n > 0 and 0 < axis_ratio <= 1):
+        raise ValueError(f"invalid manual initial conditions: {r_e=}, {n=}, {axis_ratio=}")
+    nan = float("nan")
+    return InitialGuess(
+        profile=None,
+        sersic_n=float(n),
+        sersic_re=float(r_e),
+        sersic_ie=nan,
+        disk_i0=nan,
+        disk_h=nan,
+        ellipticity=_round(1 - axis_ratio),
+        axis_ratio=float(axis_ratio),
+        isophote_pa_deg=nan,
+        pa_deg=(float(pa_deg) + 90) % 180 - 90,
+    )
 
 
 def initial_guess(isophotes: Table, settings: ProfileFitSettings | None = None) -> InitialGuess:

@@ -4,12 +4,15 @@ Chains the migrated layers for one input cube (one galaxy, one filter):
 
 1. surface brightness -> counts, padding replaced by the backend's value;
 2. frames split by redshift and prepared (median filter);
-3. z=0 frame: centre, isophotes and initial conditions;
-4. inout chain: every frame is fitted starting from the previous best fit.
+3. z=0 frame: centre, and initial conditions from the isophotes (or given by hand);
+4. fits: with ``inout`` (default) every frame starts from the previous best fit; without it
+   every frame starts from the z=0 initial conditions.
 
-Frames within a cube are sequential (inout); different cubes are independent and can run in
-parallel. Each fit runs in a directory of its own. A failed fit is recorded with its error
-and the chain continues from the last successful fit, as in 2025.
+The median filter, the inout chain and the source of the initial conditions are independent
+options; together they give the four modes of the bachelor thesis (original, medfilt, inout,
+medinout) with either kind of initial conditions. Different cubes are independent and can run
+in parallel. Each fit runs in a directory of its own. A failed fit is recorded with its error;
+with inout the chain continues from the last successful fit, as in 2025.
 """
 
 from __future__ import annotations
@@ -59,6 +62,10 @@ class CubeSettings:
         ellipse: isophote fit settings.
         profile: initial-conditions settings.
         psf: Moffat PSF to render, or the path of a PSF image.
+        inout: start each frame from the previous best fit; if ``False``, every frame starts
+            from the z=0 initial conditions (and is fitted with the z=0 limits).
+        initial_guess: initial conditions given by hand; ``None`` computes them from the
+            isophotes of the z=0 frame.
         max_frames: fit only the first frames (``None``: all of them).
         keep_workdirs: keep the per-fit directories of successful fits too.
     """
@@ -70,12 +77,27 @@ class CubeSettings:
     ellipse: EllipseFitSettings = field(default_factory=EllipseFitSettings)
     profile: ProfileFitSettings = field(default_factory=ProfileFitSettings)
     psf: MoffatPsf | Path = field(default_factory=MoffatPsf)
+    inout: bool = True
+    initial_guess: InitialGuess | None = None
     max_frames: int | None = None
     keep_workdirs: bool = False
 
     def __post_init__(self) -> None:
         if self.max_frames is not None and self.max_frames < 1:
             raise ValueError(f"max_frames must be positive or None, got {self.max_frames}")
+
+    @property
+    def mode(self) -> str:
+        """Name of the mode in the bachelor thesis: original, medfilt, inout or medinout."""
+        median = self.median_kernel is not None
+        if self.inout:
+            return "medinout" if median else "inout"
+        return "medfilt" if median else "original"
+
+    @property
+    def initial_conditions(self) -> str:
+        """Source of the z=0 initial conditions: ``isophotes`` or ``manual``."""
+        return "isophotes" if self.initial_guess is None else "manual"
 
 
 @dataclass(frozen=True)
@@ -100,6 +122,7 @@ class CubeResult:
     peak: CentralPeak
     guess: InitialGuess
     fits: list[FrameFit]
+    settings: CubeSettings = field(default_factory=lambda: CubeSettings())
 
 
 def _read_cube(path: Path) -> tuple[FloatArray, fits.Header]:
@@ -159,11 +182,14 @@ def run_cube(
     first = frames.prepare_frame(counts[0], settings.median_kernel)
     try:
         peak = central_peak(first, settings.crop_factor)
-        guess = initial_guess(fit_isophotes(first, peak, settings.ellipse), settings.profile)
+        guess = settings.initial_guess or initial_guess(
+            fit_isophotes(first, peak, settings.ellipse), settings.profile
+        )
     except Exception as exc:  # isophotes and curve_fit raise several error types
         raise CubeError(f"no initial conditions for {cube_path.name}: {exc}") from exc
-    start = backend.first_model(guess, peak, float(np.nansum(first)))
-    logger.info("%s %s: z=0 start %s", cube_path.name, backend.name, start)
+    start = initial = backend.first_model(guess, peak, float(np.nansum(first)))
+    source = settings.initial_conditions
+    logger.info("%s %s: z=0 start (%s) %s", cube_path.name, backend.name, source, start)
 
     results: list[FrameFit] = []
     for index, z in enumerate(redshifts):
@@ -173,18 +199,19 @@ def run_cube(
         shutil.copy(psf_path, fit_dir / PSF_NAME)
         t0 = time.perf_counter()
         try:
-            result = backend.fit(frame, header, start, first=index == 0, workdir=fit_dir)
+            first_limits = index == 0 or not settings.inout
+            result = backend.fit(frame, header, start, first=first_limits, workdir=fit_dir)
         except FitError as exc:
             seconds = time.perf_counter() - t0
             logger.warning("%s z=%.2f: %s fit failed: %s", cube_path.name, z, backend.name, exc)
             results.append(FrameFit(z, "failed", start, None, str(exc), seconds))
-            continue  # keep the last start, as the 2025 code did
+            continue  # inout: keep the last start, as the 2025 code did
         seconds = time.perf_counter() - t0
         results.append(FrameFit(z, "ok", start, result, None, seconds))
         logger.debug(
             "%s z=%.2f: R_e = %.3f px (%.1f s)", cube_path.name, z, result.model.r_e, seconds
         )
-        start = backend.next_model(result.model)
+        start = backend.next_model(result.model) if settings.inout else initial
         if not settings.keep_workdirs:
             shutil.rmtree(fit_dir)
-    return CubeResult(cube_path, backend.name, STAGE, peak, guess, results)
+    return CubeResult(cube_path, backend.name, STAGE, peak, guess, results, settings)
