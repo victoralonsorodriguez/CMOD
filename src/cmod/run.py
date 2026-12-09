@@ -1,22 +1,22 @@
-"""A CMOD run: every (cube, program) a configuration selects, into one run directory.
+"""``cmod fit``: stage A, every (cube, program) a configuration selects, into a new run.
 
 Layout of ``<runs_dir>/<YYYYmmdd_HHMMSS>_<name>/``: the run log ``cmod.log`` (INFO: progress,
-z=0 starts and failures of every cube; stages B and C append to it) and ``A/`` with the stage-A
-outputs (``B/`` and ``C/`` come from :mod:`cmod.inject` with ``cmod run --full``)::
+z=0 starts and failures of every cube; stages B and C append to it) and ``A_fit/`` with the
+stage-A outputs (``B_synthetic/`` and ``C_recovery/``: :mod:`cmod.stages`)::
 
-    A/config.yaml      resolved configuration (every setting, defaults applied)
-    A/manifest.json    code version and commit, environment, inputs (size, date, md5),
-                       outcome of every cube; rewritten as the run progresses
-    A/logs/<galaxy>_<filter>_<program>.log
-                       full log of one cube (DEBUG): every fit command and result, library
-                       warnings
-    A/checkpoints/<galaxy>_<filter>_<program>.parquet
-                       each cube's table, written as soon as the cube ends; removed once the
-                       final tables are written, kept if the run is interrupted
-    A/results/<galaxy>.parquet (and .csv)
-                       final tables, one per galaxy (:mod:`cmod.results`)
-    A/work/<galaxy>/<filter>/<program>/
-                       PSF and fit directories (failed fits; all of them with keep_workdirs)
+    A_fit/config.yaml      resolved configuration (every setting, defaults applied)
+    A_fit/manifest.json    code version and commit, environment, inputs (size, date, md5),
+                           outcome of every cube; rewritten as the run progresses
+    A_fit/logs/<galaxy>_<filter>_<program>.log
+                           full log of one cube (DEBUG): every fit command and result, library
+                           warnings
+    A_fit/checkpoints/<galaxy>_<filter>_<program>.parquet
+                           each cube's table, written as soon as the cube ends; removed once
+                           the final tables are written, kept if the run is interrupted
+    A_fit/results/<galaxy>.parquet (and .csv)
+                           final tables, one per galaxy (:mod:`cmod.results`)
+    A_fit/work/<galaxy>/<filter>/<program>/
+                           PSF and fit directories (failed fits; all of them with keep_workdirs)
 
 Cubes are independent and run in parallel with ``workers > 1`` (:func:`cmod.runtime.execute`);
 the frames of a cube are sequential (inout chain). A cube that fails (no initial conditions,
@@ -58,6 +58,7 @@ from cmod.runtime import (
     run_logging,
     utc_now,
 )
+from cmod.stages import FINISHED, input_dir, output_dir, run_root
 
 __all__ = ["CubeOutcome", "CubeTask", "RunReport", "plan_tasks", "resume", "run", "run_task"]
 
@@ -65,8 +66,6 @@ logger = logging.getLogger(__name__)
 
 CHECKPOINTS = "checkpoints"
 """Run subdirectory with the table of every finished cube, until the final tables exist."""
-STAGE_A = "A"
-"""Subdirectory of a run with the stage-A outputs (``B`` and ``C`` hold stages B and C)."""
 
 
 @dataclass(frozen=True)
@@ -113,8 +112,8 @@ class RunReport:
 
     @property
     def stage_dir(self) -> Path:
-        """Directory of the stage-A outputs (``<run>/A``)."""
-        return self.run_dir / STAGE_A
+        """Directory of the stage-A outputs (``<run>/A_fit``)."""
+        return input_dir(self.run_dir, "A")
 
     @property
     def ok(self) -> bool:
@@ -259,13 +258,10 @@ def run(
     """
     cubes = find_cubes(config.raw_dir, config.galaxies, config.filters)
     run_dir = create_run_dir(config.runs_dir, config.name, now)
-    (run_dir / STAGE_A).mkdir()
-    (run_dir / STAGE_A / "config.yaml").write_text(dump_config(config), encoding="utf-8")
+    output_dir(run_dir, "A").mkdir()
+    (output_dir(run_dir, "A") / "config.yaml").write_text(dump_config(config), encoding="utf-8")
     with run_logging(run_dir):
-        return _run(config, cubes, run_dir, argv, progress)
-
-
-FINISHED = ("finished", "finished_with_failures")
+        return _run(config, cubes, output_dir(run_dir, "A"), argv, progress)
 
 
 def resume(
@@ -276,8 +272,8 @@ def resume(
 ) -> RunReport:
     """Finish an interrupted stage-A run in its own directory.
 
-    The configuration is the run's ``A/config.yaml`` (``workers`` may change). Cubes whose
-    table is in ``A/checkpoints/`` are kept; the others (not started, interrupted or failed)
+    The configuration is the run's ``A_fit/config.yaml`` (``workers`` may change). Cubes whose
+    table is in ``A_fit/checkpoints/`` are kept; the others (not started, interrupted or failed)
     run again from their first frame. The manifest keeps the outcomes of the kept cubes and
     lists every resumption (time, command, code commit).
 
@@ -285,10 +281,8 @@ def resume(
         ConfigError: if ``run_dir`` is not a stage-A run or its stage A already finished.
         CubeSearchError: if the cubes of the run are no longer found.
     """
-    stage_dir = run_dir / STAGE_A
+    stage_dir = input_dir(run_dir, "A")
     config_path = stage_dir / "config.yaml"
-    if not config_path.is_file():
-        raise ConfigError(f"{run_dir} is not a run directory (no A/config.yaml)")
     manifest_path = stage_dir / "manifest.json"
     previous: dict[str, Any] = (
         json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
@@ -297,19 +291,19 @@ def resume(
         raise ConfigError(f"stage A of {run_dir} already finished ({previous['status']})")
     config = load_config([config_path], [{"workers": workers}] if workers is not None else [])
     cubes = find_cubes(config.raw_dir, config.galaxies, config.filters)
-    with run_logging(run_dir):
-        return _run(config, cubes, run_dir, argv, progress, previous=previous)
+    with run_logging(run_root(stage_dir)):
+        return _run(config, cubes, stage_dir, argv, progress, previous=previous)
 
 
 def _run(
     config: RunConfig,
     cubes: Sequence[CubeFile],
-    run_dir: Path,
+    stage_dir: Path,
     argv: Sequence[str] | None,
     progress: RunProgress | None,
     previous: dict[str, Any] | None = None,
 ) -> RunReport:
-    stage_dir = run_dir / STAGE_A
+    run_dir = run_root(stage_dir)
     tasks = plan_tasks(config, cubes, stage_dir)
     logger.info("run %s: %d cubes x %d programs", run_dir, len(cubes), len(config.programs))
     header = manifest_header(argv, _executables(config))

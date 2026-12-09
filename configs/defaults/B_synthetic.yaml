@@ -1,0 +1,29 @@
+# Stage B (cmod synthetic): truth tables and synthetic cubes from a stage-A run.
+# Every setting with its default.
+# Generated: uv run cmod config --defaults --stage B > configs/defaults/B_synthetic.yaml
+# Do not edit: the defaults live in cmod.synthetic_run.SyntheticConfig; a run YAML
+# lists only what changes.
+name: synthetic
+runs_dir: runs
+galaxies: all
+filters: all
+programs: [galfit, imfit]
+redshifts: all
+realizations: 1
+seed: 20261208
+magnitude_law: cosmological
+on_limit: inject
+target:
+  pixel_scale: null
+  zeropoint: null
+  image_size: 301
+  psf_fwhm_arcsec: null
+  psf_path: null
+background:
+  kind: gaussian
+  sigma: 0.001
+  sb_limit: null
+extensions: [image, sigma, mask, model]
+workers: 1
+csv: false
+keep_workdirs: false

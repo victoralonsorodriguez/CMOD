@@ -1,0 +1,26 @@
+# Stage C (cmod recover): refit of the synthetic cubes of a stage-B run.
+# Every setting with its default.
+# Generated: uv run cmod config --defaults --stage C > configs/defaults/C_recovery.yaml
+# Do not edit: the defaults live in cmod.recover_run.RecoverConfig; a run YAML
+# lists only what changes.
+name: recover
+runs_dir: runs
+galaxies: all
+filters: all
+programs: [galfit, imfit]
+redshifts: all
+realizations: all
+start: moments
+inout_first: moments
+perturbation:
+  r_e: 0.2
+  n: 0.3
+  magnitude: 0.3
+  axis_ratio: 0.1
+  pa_deg: 10.0
+  centre: 0.5
+timeout: 600.0
+imfit_max_threads: 1
+workers: 1
+csv: false
+keep_workdirs: false

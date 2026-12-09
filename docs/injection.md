@@ -34,7 +34,7 @@ What this measures, and what not:
 ## Stages
 
 ```
-stage A (cmod run)             stage B (cmod.synthetic)                              stage C (cmod.recovery)
+stage A (cmod fit)             stage B (cmod synthetic)                              stage C (cmod recover)
 MUSE cubes ─► fit per frame ─► B.1 truth + model on the target grid ─► B.2 inject ─► synthetic ─► refit per plane
 results/<galaxy>.parquet       kpc → target px, magnitude law, target PSF    background   cubes        results/<galaxy>.parquet
 ```
@@ -160,7 +160,7 @@ synthetic/<galaxy>_<filter>_<program>_r00.fits
 
 - Input: the synthetic cubes; each plane is fitted with the same program as A and B, with its
   sigma map and mask.
-- Start (`recovery.start`):
+- Start (`start` of stage C):
   - `moments` (default): blind, from the image moments of the synthetic image
     (`photutils.morphology.data_properties`: centroid, ellipticity, orientation, half-light
     radius) and its total flux; milliseconds per image, nothing known about the truth;
@@ -169,7 +169,7 @@ synthetic/<galaxy>_<filter>_<program>_r00.fits
     search for initial conditions (milestone 3);
   - `isophotes`: blind, as stage A at z = 0 (isophotes and profile decomposition); seconds
     per image; to compare with `moments`;
-  - `inout`: a chain across z, as in stage A. The first z starts with `recovery.inout_first`
+  - `inout`: a chain across z, as in stage A. The first z starts with `inout_first`
     (`moments`, `isophotes` or `perturbed_truth`); every later z starts from the fit of the
     previous one, rescaled analytically to its z: R_e (px) times
     `kpc_per_arcsec(z_prev) / kpc_per_arcsec(z)`, magnitude plus the difference of the
@@ -204,7 +204,8 @@ placeholders** (realistic orders of magnitude, to be replaced with those of the 
 `target` in the configuration overrides the catalogue: a `pixel_scale`, `zeropoint`,
 `psf_fwhm_arcsec` or `psf_path` given there applies to every filter (`null`, the default: the
 catalogue value of each filter). `image_size` (301) is common. The stage-B manifest records
-the target and noise sigma of every filter; the PSFs go to `B/synthetic/psf_<filter>.fits`.
+the target and noise sigma of every filter; the PSFs go to
+`B_synthetic/synthetic/psf_<filter>.fits`.
 
 The noise is `background.kind: gaussian` (default): `sigma` counts per pixel in every filter,
 as before. With different zeropoints and pixel scales a fixed sigma means a different depth
@@ -215,14 +216,17 @@ filter). Which one becomes the default is pending (`docs/physics_backlog.md`, it
 ## Command line and configuration
 
 ```bash
-cmod inject runs/<stage-A run> [CONFIG.yaml ...] [--set KEY=VALUE] [--galaxies ...] [--filters ...]
-cmod run CONFIG.yaml --full    # later: stages A, B and C in one run (= --stages A B C,
-                               # or stages: [A, B, C] in the YAML)
+cmod synthetic RUN [CONFIG.yaml ...] [--set KEY=VALUE] [--galaxies ...] [--new-run]  # stage B
+cmod recover RUN [CONFIG.yaml ...] [--set KEY=VALUE] [--start ...] [--new-run]       # stage C
+cmod run configs/pipeline/ic719_f444w_poc.yaml                                  # A, B and C
 ```
 
-`cmod inject` reads the stage-A run (its `config.yaml`, `manifest.json` and `results/`), so
-one stage-A run serves every target telescope. Same layered configuration as `cmod run`
-(defaults → files → `--set`). Sketch:
+Each stage is its own command with its own configuration (`configs/defaults/B_synthetic.yaml`
+and `C_recovery.yaml`), layered as in stage A (defaults → files → `--set`). `cmod synthetic` reads stage A
+of the run (its `config.yaml`, `manifest.json` and `results/`), so one stage-A run serves
+every target telescope; `cmod recover` reads the synthetic cubes, PSFs and truth tables of
+stage B, so the same cubes can be refitted with another start (`--new-run`). The selection
+of stage C is `all` by default: every cube and plane stage B made. Sketch of stage B:
 
 ```yaml
 name: ic719_f444w_poc
@@ -237,15 +241,19 @@ image_size: 301                   # odd: one central pixel
 on_limit: inject                  # or skip: frames with a stage-A parameter on a limit
 target: {}                        # overrides of the catalogue entry (pixel_scale, psf, ...)
 background: {kind: gaussian, sigma: 0.001}   # or {kind: depth} (sb_limit of the catalogue)
-recovery:
-  start: moments                  # or isophotes, perturbed_truth, inout
-  inout_first: moments            # first z of the inout chain
-  imfit_max_threads: 1            # IMFIT --max-threads (null: every core, much slower)
-  perturbation: {r_e: 0.2, n: 0.3, magnitude: 0.3, axis_ratio: 0.1, pa_deg: 10}
-  constraints: {centre: 3, magnitude: 2, r_e: [0.5, 500], n: [0.2, 8]}
+extensions: [image, sigma, mask, model]
 workers: 4
-synthetic:
-  extensions: [image, sigma, mask, model]
+```
+
+and of stage C:
+
+```yaml
+start: moments                    # or isophotes, perturbed_truth, inout
+inout_first: moments              # first z of the inout chain
+imfit_max_threads: 1              # IMFIT --max-threads (null: every core, much slower)
+perturbation: {r_e: 0.2, n: 0.3, magnitude: 0.3, axis_ratio: 0.1, pa_deg: 10}
+realizations: all                 # or a list of indices; also galaxies, filters, redshifts
+workers: 4
 keep_workdirs: false              # fit directories (residuals, logs) of every fit
 ```
 
@@ -255,29 +263,26 @@ yet), blind start from the moments. Every value is provisional (see the backlog 
 
 ## Run directory
 
-`B/` and `C/` of the run (the stage-A run with `cmod run --full`, a new run with
-`cmod inject`); the run log `cmod.log` is at the top, see [outputs.md](outputs.md):
+`B_synthetic/` and `C_recovery/` of the run they read (or of a new run with `--new-run`);
+the run log `cmod.log` is at the top, see [outputs.md](outputs.md):
 
 ```
-B/config.yaml, B/manifest.json   manifest also records the stage-A run (path, commit, md5 of
-                             its results)
-B/truth/<galaxy>.parquet     B.1 truth table, skipped frames with their reason
-B/synthetic/<galaxy>_<filter>_<program>_r00.fits   B: synthetic cubes (see above)
-B/logs/<galaxy>_<filter>_<program>.log
-C/config.yaml, C/manifest.json
-C/results/<galaxy>.parquet   C: one row per (filter, program, z, realization)
-C/figures/                   curves of scripts/plot_injection.py
-C/logs/<galaxy>_<filter>_<program>_r00.log
-C/work/<galaxy>/<filter>/<program>/r00/z1.00/      C: fit directories (failed fits; all with
-                             keep_workdirs), with the residual image
+B_synthetic/config.yaml, manifest.json   the manifest also records the stage-A run (path,
+                             commit, md5 of its results) and the target of every filter
+B_synthetic/truth/<galaxy>.parquet     B.1 truth table, skipped frames with their reason
+B_synthetic/synthetic/<galaxy>_<filter>_<program>_r00.fits   synthetic cubes (see above)
+B_synthetic/logs/<galaxy>_<filter>_<program>.log
+C_recovery/config.yaml, manifest.json  the manifest records the stage-B run
+C_recovery/results/<galaxy>.parquet    one row per (filter, program, z, realization)
+C_recovery/figures/                    curves of scripts/plot_injection.py
+C_recovery/logs/<galaxy>_<filter>_<program>_r00.log
+C_recovery/work/<galaxy>/<filter>/<program>/r00/z1.00/   fit directories (failed fits; all
+                             with keep_workdirs), with the residual image
 ```
-
-`cmod inject` runs B and C; they can also run apart (`cmod synth`, then `cmod recover` on a
-directory of synthetic cubes), e.g. to refit the same cubes with another start.
 
 Parallelism (`cmod.runtime.execute`): stage B runs one task per (cube, program), which
 renders the model of every z once and writes one synthetic cube per realization; stage C runs
-one task per synthetic cube, its planes in order (needed by `recovery.start: inout`; the other
+one task per synthetic cube, its planes in order (needed by `start: inout`; the other
 starts could go finer if the workers are idle).
 
 ## Results table
@@ -297,7 +302,7 @@ Keys: `galaxy`, `filter`, `program`, `z`, `realization`.
 
 | Module | Content |
 | --- | --- |
-| `cmod.runtime` | done: shared by `cmod run` and `cmod inject`, moved out of `cmod.run`: run directory, manifest, run and task logs, worker pool and progress events for any task with a `label`, `frames` and `log` (refactor, no change of behaviour) |
+| `cmod.runtime` | done: shared by the three stages, moved out of `cmod.run`: run directory, manifest, run and task logs, worker pool and progress events for any task with a `label`, `frames` and `log` (refactor, no change of behaviour) |
 | `cmod.fitting.galfit` | sigma image and mask options of `feedme_text` (defaults: the stage-A files, checked by the oracle tests) |
 | `cmod.fitting.imfit` | sigma image (`--noise`) and mask, and an I_e range relative to the start (`ImfitLimits.i_e_factor`); same rule |
 | `cmod.psf` | target PSFs (analytic and file) |
@@ -307,7 +312,8 @@ Keys: `galaxy`, `filter`, `program`, `z`, `realization`.
 | `cmod.synthetic.cube` | synthetic cube in memory, FITS writer and reader (done) |
 | `cmod.synthetic.build` | stage B for one (cube, program): models once, one cube per realization (done) |
 | `cmod.recovery` | `starts` (`perturbed_truth` done; `moments`, `isophotes`, `inout` with milestone 4), `refit` (one image, sigma, mask, constraints of its own), results rows |
-| `cmod.inject` | orchestration of B and C and the `cmod inject` command |
+| `cmod.stages` | done: stage directories (`A_fit`, `B_synthetic`, `C_recovery`), outcomes shared by B and C |
+| `cmod.synthetic_run`, `cmod.recover_run` | done: `cmod synthetic` (stage B) and `cmod recover` (stage C), each with its configuration |
 | `scripts/plot_injection.py` | intrinsic / injected / recovered against z |
 
 ## Milestones
@@ -317,7 +323,7 @@ milestone); tolerances and details are decided as the milestones come.
 
 0. **Design** (this document), roadmap and backlog updated.
 1. **Truth table** (`cmod.synthetic.truth`, done). Test: 4 kpc at z = 1 and 0.03″/px ≈
-   16.6 px. The `cmod.runtime` refactor moves to milestone 4, where `cmod inject` needs it.
+   16.6 px. The `cmod.runtime` refactor moves to milestone 4, where stages B and C need it.
 2. **Model and target PSF** (`cmod.psf.target_psf`, `cmod.synthetic.model`, done). Test: the
    flux of the noiseless model matches the requested magnitude.
 3. **Closed loop without noise** (`cmod.recovery`, done;
@@ -329,13 +335,14 @@ milestone); tolerances and details are decided as the milestones come.
    I_e), not the method. Time per fit on 301 × 301 px: GALFIT ~14 s (convolution box = the
    whole image), IMFIT ~1.5 s.
 4. **End to end with Gaussian noise** (done), with the `cmod.runtime` refactor and
-   `cmod inject`: IC719, F444W, first z = 0.5, 1 and 2 with 2 realizations to check the
-   machinery, then every frame up to z = 2 with the defaults (`configs/inject/
-   ic719_f444w_poc.yaml`, 82 fits in ~2 min with 4 workers), with the figure of the three
-   curves (`scripts/plot_injection.py`). With `sigma = 0.01` every plane is recovered,
-   χ²ν ≈ 1, and the recovered curves follow the injected ones within their errors; the
-   noise level is still arbitrary (backlog). Stage A needs to reach z = 2 only (`max_frames: 41`) and uses the stacked MUSE
-   PSF (`psf.path=data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits`).
+   `cmod inject` (now `cmod synthetic` and `cmod recover`): IC719, F444W, first z = 0.5, 1
+   and 2 with 2 realizations to check the machinery, then every frame up to z = 2 with the
+   defaults (`configs/pipeline/ic719_f444w_poc.yaml`, 82 fits in ~2 min with 4 workers), with
+   the figure of the three curves (`scripts/plot_injection.py`). With `sigma = 0.01` every plane is
+   recovered, χ²ν ≈ 1, and the recovered curves follow the injected ones within their errors;
+   the noise level is still arbitrary (backlog). Stage A needs to reach z = 2 only
+   (`max_frames: 41`) and uses the stacked MUSE PSF
+   (`psf.path=data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits`).
 5. **Real background** once the mosaic, error map and PSF are provided (nothing is downloaded
    without asking).
 

@@ -50,30 +50,32 @@ Project status, code history and known bugs live in the maintainer's notes (outs
 
 ## Outputs
 
-`cmod run [CONFIG.yaml ...] [options]` (see `cmod run --help`; settings: defaults, then the
-YAML files, then `--set KEY=VALUE` and the shortcut options). Each run writes to
-`runs/<YYYYmmdd_HHMMSS>_<name>/` a run log and one folder per stage:
+One command per stage, each with its own settings (defaults, then the YAML files, then
+`--set KEY=VALUE` and the shortcut options): `cmod fit [CONFIG.yaml ...]` (stage A, a new run),
+`cmod synthetic RUN [CONFIG.yaml ...]` (stage B) and `cmod recover RUN [CONFIG.yaml ...]`
+(stage C) into that run, and `cmod run PIPELINE.yaml` for the stages of a pipeline file
+(`configs/pipeline/`, one section per stage) into one run. Each run
+`runs/<YYYYmmdd_HHMMSS>_<name>/` has a run log and one folder per stage:
 
 ```
 cmod.log                 run log (INFO) of every stage: progress and outcome of every task
-A/manifest.json          commit, Python/package/GALFIT/IMFIT versions, inputs (size, date,
+A_fit/manifest.json      commit, Python/package/GALFIT/IMFIT versions, inputs (size, date,
                          md5), outcome of every cube; rewritten as the run progresses
-A/config.yaml            resolved configuration (after applying defaults)
-A/logs/<gal>_<filter>_<program>.log   full log of one cube (DEBUG), library warnings
-A/checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon as it ends;
+A_fit/config.yaml        resolved configuration (after applying defaults)
+A_fit/logs/<gal>_<filter>_<program>.log   full log of one cube (DEBUG), library warnings
+A_fit/checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon as it ends;
                          removed once results/ is written, kept if the run is interrupted
-A/results/<gal>.parquet  one table per galaxy: every filter, program, stage and z (+ .csv)
-A/work/<gal>/<filter>/<program>/   PSF and fit directories of failed fits (all with
-                         keep_workdirs)
-B/                       stage B: truth/, synthetic/ (FITS cubes), logs/, manifest, config
-C/                       stage C: results/, figures/, logs/, work/, manifest, config
+A_fit/results/<gal>.parquet  one table per galaxy: every filter, program, stage and z
+A_fit/work/<gal>/<filter>/<program>/   PSF and fit directories of failed fits
+B_synthetic/             stage B: truth/, synthetic/ (FITS cubes), logs/, manifest, config
+C_recovery/              stage C: results/, figures/, logs/, work/, manifest, config
 ```
 
-`cmod run --full` writes A, B and C into the same run; `cmod inject RUN [CONFIG.yaml ...]`
-(stages B and C, `docs/injection.md`) writes B and C into a new run.
+`--new-run` writes stage B or C into a new run instead (e.g. another refit of the same cubes).
 
-`configs/defaults.yaml` is generated (`cmod config --defaults`); run files in `configs/runs/`
-list only what changes.
+`configs/defaults/{A_fit,B_synthetic,C_recovery}.yaml` are generated (`cmod config --defaults
+--stage S`); run files in `configs/A_fit/`, `configs/B_synthetic/`, `configs/C_recovery/` and
+`configs/pipeline/` list only what changes.
 
 ## Tests
 

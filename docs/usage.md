@@ -30,21 +30,23 @@ frame per simulated redshift, in mag/arcsec², with the redshift step in the hea
 ## Running
 
 ```bash
-uv run cmod run configs/runs/m84_validation.yaml
-uv run cmod run --galaxies M84 --filters F150W --programs galfit --max-frames 3 --name quick
-uv run cmod run configs/runs/m84_validation.yaml --workers 2 --set ellipse.sma=40
-uv run cmod run --galaxies M84 --dry-run       # list what would run, run nothing
+uv run cmod fit configs/A_fit/m84_validation.yaml
+uv run cmod fit --galaxies M84 --filters F150W --programs galfit --max-frames 3 --name quick
+uv run cmod fit configs/A_fit/m84_validation.yaml --workers 2 --set ellipse.sma=40
+uv run cmod fit --galaxies M84 --dry-run       # list what would run, run nothing
 ```
 
-Each run creates a new directory `runs/<YYYYmmdd_HHMMSS>_<name>/` with `cmod.log` and one
-folder per stage, `A/` here (see [outputs.md](outputs.md)); runs are never overwritten. The console and `cmod.log` show the
+There is one command per stage: `cmod fit` (stage A), `cmod synthetic` (B) and `cmod recover`
+(C); `cmod run` chains them (below). `cmod fit` creates a new directory
+`runs/<YYYYmmdd_HHMMSS>_<name>/` with `cmod.log` and the folder `A_fit/` (see
+[outputs.md](outputs.md)); runs are never overwritten. The console and `cmod.log` show the
 progress of the run (INFO): the start of every cube with its z=0 initial model, a line every
 25 frames, failed fits and the outcome of every cube. On a terminal the console shows instead
 live progress bars (one per running cube, with its last z, and one for every frame of the run,
 with the time left) under the log messages; when the output is redirected to a file it stays
 plain text. The frame by frame detail of each cube
 (every command, fitted model and time, library warnings) is in
-`A/logs/<galaxy>_<filter>_<program>.log` (DEBUG), with the traceback of a cube that fails
+`A_fit/logs/<galaxy>_<filter>_<program>.log` (DEBUG), with the traceback of a cube that fails
 (the console shows one line). `-v` shows the debug output and the library
 warnings on the console too.
 
@@ -75,9 +77,9 @@ results:
 | `median_kernel: 3` | `medfilt` | `medinout` (default) |
 
 ```bash
-uv run cmod run run.yaml --set inout=false --set median_kernel=null   # original
-uv run cmod run run.yaml --set initial_conditions=catalog
-uv run cmod run run.yaml --centre chained --set peak_smoothing=null    # 2025 centre
+uv run cmod fit run.yaml --set inout=false --set median_kernel=null   # original
+uv run cmod fit run.yaml --set initial_conditions=catalog
+uv run cmod fit run.yaml --centre chained --set peak_smoothing=null    # 2025 centre
 ```
 
 A fit that fails stays in the results with `status = failed` and its error, and the chain goes
@@ -96,14 +98,47 @@ and C do the same.
 An interrupted run (Ctrl-C, a crash, the machine going to sleep) is finished in place with
 
 ```bash
-uv run cmod run --resume runs/<run> [--workers N] [--full --inject-config ...]
+uv run cmod fit --resume runs/<run> [--workers N]
+uv run cmod run --resume runs/<run> [PIPELINE.yaml ...] [--workers N]
 ```
 
-It uses the run's own `A/config.yaml` (only `--workers` may change), keeps every cube whose
-table is in `A/checkpoints/` and runs the others again from their first frame (a cube
+It uses the run's own `A_fit/config.yaml` (only `--workers` may change), keeps every cube whose
+table is in `A_fit/checkpoints/` and runs the others again from their first frame (a cube
 interrupted halfway restarts). The manifest keeps the earlier outcomes and lists every
 resumption with its command and code commit (a warning if the commit changed). A finished
-stage A cannot be resumed; stages B and C are not resumable yet (rerun `cmod inject`).
+stage A is left as it is. With `cmod run`, stages B and C that finished are skipped and the
+missing ones run with the settings of the pipeline files (their `A_fit` section is not
+allowed: stage A keeps the run's own); an interrupted `B_synthetic/` or `C_recovery/` cannot
+be resumed yet.
+
+## A whole pipeline: `cmod run`
+
+`cmod run` takes pipeline files (`configs/pipeline/`): the stages to run (A, B and C by
+default) and one section per stage, `A_fit`, `B_synthetic` and `C_recovery`, each with the
+settings of that stage or the path of a stage file (relative to the pipeline file):
+
+```yaml
+# configs/pipeline/all_filters.yaml
+stages: [A, B, C]
+A_fit:
+  workers: 10
+  csv: true
+  psf: {path: data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits}
+B_synthetic: ../B_synthetic/all_filters.yaml
+C_recovery: ../C_recovery/all_filters.yaml
+```
+
+```bash
+uv run cmod run configs/pipeline/all_filters.yaml --galaxies NGC307 --name ngc307_all
+uv run cmod run configs/pipeline/all_filters.yaml --stages A B --set B_synthetic.seed=1
+uv run cmod run --resume runs/<run>                    # the stages still missing
+```
+
+The shortcut options (`--galaxies`, `--workers`…) set stage A; `--set` keys start with the
+section (`A_fit.ellipse.sma=40`). Stages B and C select `all` by default, i.e. whatever the
+previous stage made. Every section is checked before anything runs; a missing section means
+the defaults of that stage. The stages stay independent: each writes its own folder and
+`config.yaml` in the run.
 
 ## Configuration
 
@@ -119,7 +154,7 @@ Settings are layered, each layer overriding the previous one:
 A run file lists only what changes:
 
 ```yaml
-# configs/runs/m84_validation.yaml
+# configs/A_fit/m84_validation.yaml
 name: m84_validation
 galaxies: [M84]
 filters: [F150W, EucVISab]
@@ -129,16 +164,23 @@ csv: true
 ```
 
 ```bash
-uv run cmod config configs/runs/m84_validation.yaml   # resolved configuration
-uv run cmod config --defaults                          # every default
+uv run cmod config configs/A_fit/m84_validation.yaml   # resolved configuration of stage A
+uv run cmod config --stage B configs/B_synthetic/all_filters.yaml    # of stage B
+uv run cmod config --stage pipeline configs/pipeline/all_filters.yaml   # of a pipeline
+uv run cmod config --defaults [--stage A|B|C]         # every default of a stage
 ```
 
 An unknown key, a typo or an invalid value is an error before anything runs. Relative paths
 are relative to the current directory. The resolved configuration is saved in every run
-(`A/config.yaml`), so `cmod run runs/<run>/A/config.yaml` repeats a run.
+(`A_fit/config.yaml`), so `cmod fit runs/<run>/A_fit/config.yaml` repeats a run.
 
-`configs/defaults.yaml` is a generated copy of the defaults, for reference
-(`uv run cmod config --defaults > configs/defaults.yaml`; a test checks it is up to date).
+`configs/` has one folder per stage with its run files (`A_fit/`, `B_synthetic/`,
+`C_recovery/`), `pipeline/` with pipeline files for `cmod run`, and `defaults/` with
+`A_fit.yaml`, `B_synthetic.yaml` and `C_recovery.yaml`, generated copies of the defaults of
+each stage, for reference only (`uv run cmod config --defaults --stage A >
+configs/defaults/A_fit.yaml`; a test
+checks they are up to date). Each stage has its own configuration, with every key it uses
+(selection, workers and outputs too).
 
 ### Settings
 
@@ -174,32 +216,40 @@ Some defaults are under review (PSF, IMFIT noise settings, cosmology, redshift f
 
 ## Stages B and C: synthetic injection and recovery
 
-Design and provisional choices in [injection.md](injection.md). On a finished stage-A run:
+Design and provisional choices in [injection.md](injection.md). On a run with stage A:
 
 ```bash
-uv run cmod inject runs/<stage-A run> configs/inject/ic719_f444w_poc.yaml
-uv run cmod inject runs/<stage-A run> --redshifts 0.5 1.0 2.0 --realizations 5 --workers 4
-uv run cmod run configs/runs/<run>.yaml --full     # A, then B and C into <run>/B and <run>/C
-uv run --extra plot python scripts/plot_injection.py runs/<run>      # into <run>/C/figures
+uv run cmod synthetic runs/<run> configs/B_synthetic/all_filters.yaml       # B_synthetic/
+uv run cmod synthetic runs/<run> --redshifts 0.5 1.0 2.0 --realizations 5 --workers 4
+uv run cmod recover runs/<run> configs/C_recovery/all_filters.yaml         # C_recovery/
+uv run cmod recover runs/<run> --new-run --start inout --name inout   # another refit, new run
+uv run --extra plot python scripts/plot_injection.py runs/<run>   # C_recovery/figures
 ```
+
+Each writes its folder into the run it reads (`--new-run`: into a new run directory, whose
+manifest points to the run it read). Stage C reads only the synthetic cubes (their header
+has the target grid), the PSFs and the truth tables of stage B, not its configuration. Its
+selection is `all` by default (every cube and plane stage B made); `--galaxies`, `--filters`,
+`--programs`, `--realizations` (indices) and `--redshifts` (planes) refit a part of them.
 
 The target telescope of each filter (pixel scale, zeropoint, PSF, depth) comes from
 `cmod/data/telescopes.yaml`, and which telescope each filter uses (and its own PSF FWHM,
 zeropoint or depth, if different) from `cmod/data/filters.yaml` (placeholder values, see
 [injection.md](injection.md)).
 
-Settings (`--set KEY=VALUE` or YAML; defaults in parentheses): `on_limit` (`inject` or
+Settings of stage B (`--set KEY=VALUE` or YAML; defaults in parentheses): `on_limit` (`inject` or
 `skip` the frames with a stage-A parameter on a limit), `redshifts` (`all`, a list, or
 `{low, high, step}`), `realizations` (1), `seed`, `magnitude_law` (`cosmological` or `none`),
 `target.pixel_scale`, `target.zeropoint`, `target.psf_fwhm_arcsec` or `target.psf_path`
 (null: per filter from the catalogue; a value applies to every filter), `target.image_size`
 (301, odd), `background.kind` (`gaussian` with `background.sigma`, 0.001, or `depth` from the
-catalogue's 1σ limit or `background.sb_limit`), `recovery.imfit_max_threads` (1),
-`recovery.start` (`moments`, `isophotes`, `perturbed_truth`, `inout`), `recovery.inout_first`,
-`extensions` of the synthetic cubes, `workers`, `csv`, `keep_workdirs`.
+catalogue's 1σ limit or `background.sb_limit`), `extensions` of the synthetic cubes,
+`workers`, `csv`, `keep_workdirs`. Settings of stage C: `start` (`moments`, `isophotes`,
+`perturbed_truth`, `inout`), `inout_first`, `perturbation`, `timeout`, `imfit_max_threads`
+(1), the selection, `workers`, `csv`, `keep_workdirs`.
 
-The synthetic cubes (`B/synthetic/*.fits`) open directly in DS9 as cubes (one plane per z); the
-other extensions are `[SIGMA]`, `[MODEL]` and the `[REDSHIFTS]` table.
+The synthetic cubes (`B_synthetic/synthetic/*.fits`) open directly in DS9 as cubes (one plane
+per z); the other extensions are `[SIGMA]`, `[MODEL]` and the `[REDSHIFTS]` table.
 
 ## Reading the results
 
@@ -207,7 +257,7 @@ other extensions are `[SIGMA]`, `[MODEL]` and the `[REDSHIFTS]` table.
 from pathlib import Path
 from cmod.results import read_results
 
-df = read_results(Path("runs/20261120_162228_quick/results"))  # every galaxy, one table
+df = read_results(Path("runs/20261120_162228_quick/A_fit/results"))  # every galaxy, one table
 m84 = df[(df.filter == "F150W") & (df.program == "galfit")]
 df.attrs["provenance"]["M84"]  # version, commit, inputs
 ```

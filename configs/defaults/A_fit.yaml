@@ -1,5 +1,8 @@
-# Every setting with its default (generated: uv run cmod config --defaults > configs/defaults.yaml).
-# Do not edit: the defaults live in cmod.config.RunConfig; a run YAML lists only what changes.
+# Stage A (cmod fit): Sérsic fits of the MUSE cubes.
+# Every setting with its default.
+# Generated: uv run cmod config --defaults --stage A > configs/defaults/A_fit.yaml
+# Do not edit: the defaults live in cmod.config.RunConfig; a run YAML
+# lists only what changes.
 name: run
 raw_dir: data/raw/muse
 runs_dir: runs

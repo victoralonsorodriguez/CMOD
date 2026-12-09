@@ -1,10 +1,11 @@
 """Run configuration: one validated model, loaded from YAML files layered over the defaults.
 
 The defaults live in :class:`RunConfig` (they reproduce the 2025 runs); a run YAML only lists
-what changes. ``configs/defaults.yaml`` is a dump of the defaults for reference
-(``cmod config --defaults``), kept in sync by a test. The settings of the migrated layers
-(isophotes, initial conditions, PSF, GALFIT constraints, IMFIT limits, cosmology) are their own
-dataclasses, validated here by pydantic: an unknown key or an invalid value is an error.
+what changes. ``configs/defaults/A_fit.yaml`` is a dump of the defaults for reference
+(``cmod config --defaults``, :mod:`cmod.defaults`), kept in sync by a test. The settings of
+the migrated layers (isophotes, initial conditions, PSF, GALFIT constraints, IMFIT limits,
+cosmology) are their own dataclasses, validated here by pydantic: an unknown key or an invalid
+value is an error.
 
 Relative paths in the configuration are relative to the current working directory.
 """
@@ -49,7 +50,9 @@ __all__ = [
     "dump_config",
     "load_config",
     "load_model",
+    "merge_settings",
     "parse_override",
+    "read_yaml",
 ]
 
 Program = Literal["galfit", "imfit"]
@@ -237,18 +240,18 @@ class RunConfig(_Strict):
         )
 
 
-def _merge(base: dict[str, Any], update: Mapping[str, Any]) -> dict[str, Any]:
+def merge_settings(base: dict[str, Any], update: Mapping[str, Any]) -> dict[str, Any]:
     """Recursive dict update: nested mappings merge, everything else replaces."""
     out = dict(base)
     for key, value in update.items():
         if isinstance(value, Mapping) and isinstance(out.get(key), dict):
-            out[key] = _merge(out[key], value)
+            out[key] = merge_settings(out[key], value)
         else:
             out[key] = value
     return out
 
 
-def _read_yaml(path: Path) -> dict[str, Any]:
+def read_yaml(path: Path) -> dict[str, Any]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -286,9 +289,9 @@ def load_model[M: BaseModel](
     """
     data: dict[str, Any] = {}
     for path in paths:
-        data = _merge(data, _read_yaml(path))
+        data = merge_settings(data, read_yaml(path))
     for override in overrides:
-        data = _merge(data, override)
+        data = merge_settings(data, override)
     try:
         return model.model_validate(data)
     except ValidationError as exc:
@@ -320,7 +323,10 @@ def _represent_list(dumper: yaml.SafeDumper, data: list[Any]) -> yaml.Node:
 _Dumper.add_representer(list, _represent_list)
 
 
-def dump_config(config: BaseModel) -> str:
-    """The configuration as YAML (every setting, after applying the defaults)."""
-    data = config.model_dump(mode="json")
+def dump_config(config: BaseModel, include: set[str] | None = None) -> str:
+    """The configuration as YAML (every setting, after applying the defaults).
+
+    ``include``: only these top-level keys (in the model's order).
+    """
+    data = config.model_dump(mode="json", include=include)
     return yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=100)

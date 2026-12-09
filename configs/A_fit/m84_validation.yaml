@@ -1,4 +1,4 @@
-# Full stage-A run of the two M84 oracle cubes, to compare with the 2025 results
+# Stage A (cmod fit configs/A_fit/m84_validation.yaml): full run of the two M84 oracle cubes, to compare with the 2025 results
 # (data/oracle/master_2025): every frame, GALFIT and IMFIT, one cube per process.
 name: m84_validation
 galaxies: [M84]

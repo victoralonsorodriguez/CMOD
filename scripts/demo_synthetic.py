@@ -1,4 +1,4 @@
-"""Stage B by hand, until ``cmod inject`` exists: truth table and synthetic cubes of a stage-A run.
+"""Stage B by hand (``cmod synthetic`` does it for real): truth table and cubes of a stage-A run.
 
 Example::
 
@@ -20,6 +20,7 @@ import pandas as pd
 from cmod.catalogs import galaxy_info
 from cmod.psf import GaussianPsf, target_psf
 from cmod.runtime import create_run_dir
+from cmod.stages import input_dir
 from cmod.synthetic.background import GaussianNoise
 from cmod.synthetic.build import build_cubes
 from cmod.synthetic.cube import cube_name, write_cube
@@ -47,7 +48,7 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 
-    stage_a = pd.read_parquet(args.stage_a / "results" / f"{args.galaxy}.parquet")
+    stage_a = pd.read_parquet(input_dir(args.stage_a, "A") / "results" / f"{args.galaxy}.parquet")
     stage_a = stage_a[(stage_a["filter"] == args.filter) & stage_a["program"].isin(args.programs)]
     grid = TargetGrid(args.pixel_scale, args.zeropoint, args.image_size)
     z_local = galaxy_info(args.galaxy).local_redshift("cmb")

@@ -2,7 +2,7 @@
 
 One figure per (galaxy, filter, program), saved next to the results::
 
-    uv run --extra plot python scripts/plot_injection.py runs/<run>   # into <run>/C/figures
+    uv run --extra plot python scripts/plot_injection.py runs/<run>  # <run>/C_recovery/figures
 
 Panels: R_e (kpc), R_e (arcsec, log scale), n, q, PA and total magnitude. In kpc the intrinsic
 and injected curves are the same by construction (the galaxy keeps its physical size); in
@@ -27,6 +27,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+
+from cmod.stages import input_dir
 
 PANELS = (
     ("r_e_kpc", "intrinsic_r_e_kpc", "true_r_e_kpc", r"$R_e$ [kpc]"),
@@ -126,12 +128,9 @@ def plot_group(group: pd.DataFrame, title: str, path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "run", type=Path, help="run directory with stage C (or an older injection run)"
-    )
+    parser.add_argument("run", type=Path, help="run directory with stage C (C_recovery/)")
     args = parser.parse_args()
-    # a run with the A/B/C layout (figures go to C/figures) or an older injection run
-    stage_c = args.run / "C" if (args.run / "C" / "results").is_dir() else args.run
+    stage_c = input_dir(args.run, "C")  # figures go next to its results
     figures = stage_c / "figures"
     figures.mkdir(exist_ok=True)
     for table in sorted((stage_c / "results").glob("*.parquet")):

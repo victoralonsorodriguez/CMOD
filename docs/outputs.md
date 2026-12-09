@@ -6,7 +6,7 @@ Every run is a new `runs/<YYYYmmdd_HHMMSS>_<name>/` with one log and one folder 
 
 ```
 cmod.log           run log (INFO) of every stage: headings, progress and outcome of every task
-A/                 stage A, Sérsic fits of the MUSE cubes (cmod run)
+A_fit/             stage A, Sérsic fits of the MUSE cubes (cmod fit)
   config.yaml      resolved configuration (every setting, defaults applied)
   manifest.json    provenance and outcome of every cube, rewritten as the run progresses
   logs/<galaxy>_<filter>_<program>.log
@@ -16,20 +16,23 @@ A/                 stage A, Sérsic fits of the MUSE cubes (cmod run)
                    final tables, one per galaxy
   checkpoints/<galaxy>_<filter>_<program>.parquet
                    each cube's table as soon as it ends; removed once results/ is
-                   written, kept if the run is interrupted (cmod run --resume)
+                   written, kept if the run is interrupted (cmod fit --resume)
   work/<galaxy>/<filter>/<program>/
                    PSF and the input/output files of every failed fit (of every fit with
                    keep_workdirs: true), one folder per frame (z0.05/, ...)
-B/                 stage B, synthetic cubes (cmod run --full, cmod inject)
-  config.yaml      resolved injection configuration (the same file in C/)
-  manifest.json    the stage-A run it starts from (path, md5 of its results), every task
+B_synthetic/       stage B, synthetic cubes (cmod synthetic)
+  config.yaml      resolved stage-B configuration
+  manifest.json    the stage-A run it starts from (path, md5 of its results), the target of
+                   every filter, every task
   truth/<galaxy>.parquet   what is injected at each z (target grid of the filter), skipped
                            frames with their reason, on_limit: stage-A parameters on a limit
   synthetic/<galaxy>_<filter>_<program>_rNN.fits  (and psf_<filter>.fits)
-                   one cube per galaxy, filter, program and realization
+                   one cube per galaxy, filter, program and realization; the header has
+                   the target grid (PIXSCALE, MAGZP)
   logs/            one log per (galaxy, filter, program)
-C/                 stage C, refit of the synthetic cubes
-  config.yaml, manifest.json
+C_recovery/        stage C, refit of the synthetic cubes (cmod recover)
+  config.yaml      resolved stage-C configuration
+  manifest.json    the stage-B run it starts from, every task, the result files
   results/<galaxy>.parquet  one row per filter, program, z and realization: the truth
                    columns intrinsic_* and true_*, the start start_*, the recovered
                    parameters with errors, status, reason, chi2_nu
@@ -37,10 +40,10 @@ C/                 stage C, refit of the synthetic cubes
   logs/, work/     one log per synthetic cube; fit directories of failed fits
 ```
 
-`cmod run` writes `A/`; `cmod run --full` adds `B/` and `C/` to the same run; `cmod inject
-RUN` on a finished run writes `B/` and `C/` to a new run directory (its manifest points to
-the stage-A run). Runs made before this layout (stage A at the top of the run directory)
-are still read by `cmod inject` and the figure script.
+`cmod fit` writes `A_fit/` into a new run; `cmod synthetic RUN` adds `B_synthetic/` and
+`cmod recover RUN` adds `C_recovery/` to that run (`cmod run PIPELINE.yaml`: the three in one go).
+With `--new-run`, stage B or C goes to a new run directory instead, whose manifest points to
+the run it read (e.g. a second refit of the same cubes).
 
 ## manifest.json
 

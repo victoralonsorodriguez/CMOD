@@ -1,0 +1,9 @@
+# Stages A, B and C of one galaxy on every filter, into one run (the overnight runs):
+#   uv run cmod run configs/pipeline/all_filters.yaml --galaxies NGC307 --name ngc307_all
+stages: [A, B, C]
+A_fit:
+  workers: 10
+  csv: true
+  psf: {path: data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits}
+B_synthetic: ../B_synthetic/all_filters.yaml
+C_recovery: ../C_recovery/all_filters.yaml

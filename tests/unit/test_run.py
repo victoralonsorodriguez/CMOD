@@ -66,8 +66,8 @@ def test_run_writes_the_run_directory(raw: Path, tmp_path: Path, fake: object) -
     run_dir = tmp_path / "runs" / "20261120_120000_test"
     assert report.run_dir == run_dir
     assert report.ok
-    assert sorted(p.name for p in run_dir.iterdir()) == ["A", "cmod.log"]
-    assert report.stage_dir == run_dir / "A"
+    assert sorted(p.name for p in run_dir.iterdir()) == ["A_fit", "cmod.log"]
+    assert report.stage_dir == run_dir / "A_fit"
     assert sorted(p.name for p in report.stage_dir.iterdir()) == [
         "config.yaml",
         "logs",
@@ -76,19 +76,19 @@ def test_run_writes_the_run_directory(raw: Path, tmp_path: Path, fake: object) -
         "work",
     ]  # fmt: skip  (checkpoints removed once results/ is written)
     assert report.results == [
-        run_dir / "A" / "results" / "M84.parquet",
-        run_dir / "A" / "results" / "M84.csv",
+        run_dir / "A_fit" / "results" / "M84.parquet",
+        run_dir / "A_fit" / "results" / "M84.csv",
     ]
 
     # one table per galaxy: 2 filters x 2 programs x 3 frames, the failed frames included
-    df = read_results(run_dir / "A" / "results")
+    df = read_results(run_dir / "A_fit" / "results")
     assert len(df) == 12
     assert sorted(set(df["program"])) == ["galfit", "imfit"]
     assert (df[df["program"] == "imfit"]["status"] == "failed").sum() == 2
     # stage A: every frame has the local scale (CMB redshift, default cosmology)
     assert np.allclose(df["kpc_per_arcsec"], kpc_per_arcsec(1348 / 299792.458))
 
-    manifest = json.loads((run_dir / "A" / "manifest.json").read_text())
+    manifest = json.loads((run_dir / "A_fit" / "manifest.json").read_text())
     assert manifest["status"] == "finished"
     assert manifest["command"] == ["cmod", "run"]
     assert {c["program"]: c["frames_failed"] for c in manifest["cubes"]} == {
@@ -99,25 +99,27 @@ def test_run_writes_the_run_directory(raw: Path, tmp_path: Path, fake: object) -
     assert all(len(item["md5"]) == 32 for item in manifest["inputs"])
     assert set(manifest["environment"]["packages"]) >= {"numpy", "photutils"}
 
-    saved = yaml.safe_load((run_dir / "A" / "config.yaml").read_text())
+    saved = yaml.safe_load((run_dir / "A_fit" / "config.yaml").read_text())
     assert RunConfig.model_validate(saved) == config
     run_log = (run_dir / "cmod.log").read_text()
     assert "[4/4]" in run_log
     assert "M84 F150W galfit:      z=0 start (isophotes) x=" in run_log
     assert " DEBUG " not in run_log  # the frame by frame detail is in logs/
     assert "py.warnings" not in run_log  # library warnings too
-    assert sorted(p.name for p in (run_dir / "A" / "logs").iterdir()) == [
+    assert sorted(p.name for p in (run_dir / "A_fit" / "logs").iterdir()) == [
         "M84_EucVISab_galfit.log",
         "M84_EucVISab_imfit.log",
         "M84_F150W_galfit.log",
         "M84_F150W_imfit.log",
     ]
-    cube_log = (run_dir / "A" / "logs" / "M84_F150W_imfit.log").read_text()
+    cube_log = (run_dir / "A_fit" / "logs" / "M84_F150W_imfit.log").read_text()
     assert "M84 F150W imfit: z=0.10" in cube_log  # DEBUG, one line per frame
     assert "z=0.05 fit failed" in cube_log
     assert "galfit" not in cube_log  # only this cube
     # work directories: kept only where a frame failed (imfit)
-    assert sorted(p.name for p in (run_dir / "A" / "work" / "M84" / "F150W").iterdir()) == ["imfit"]
+    assert sorted(p.name for p in (run_dir / "A_fit" / "work" / "M84" / "F150W").iterdir()) == [
+        "imfit"
+    ]
 
 
 def test_missing_cubes_create_nothing(tmp_path: Path) -> None:
@@ -139,15 +141,17 @@ def test_a_failing_cube_does_not_stop_the_run(raw: Path, tmp_path: Path, fake: o
     assert by_filter["EucVISab"].status == "failed"
     assert "no initial conditions" in (by_filter["EucVISab"].error or "")
     assert by_filter["F150W"].status == "ok"
-    manifest = json.loads((report.run_dir / "A" / "manifest.json").read_text())
+    manifest = json.loads((report.run_dir / "A_fit" / "manifest.json").read_text())
     assert manifest["status"] == "finished_with_failures"
-    assert len(read_results(report.run_dir / "A" / "results")) == 3  # the good cube only
+    assert len(read_results(report.run_dir / "A_fit" / "results")) == 3  # the good cube only
     # one line in the run log, the traceback only in the cube's own log
     run_log = (report.run_dir / "cmod.log").read_text()
     (line,) = [x for x in run_log.splitlines() if "EucVISab galfit: failed: CubeError" in x]
-    assert "traceback in A/logs/M84_EucVISab_galfit.log" in line
+    assert "traceback in A_fit/logs/M84_EucVISab_galfit.log" in line
     assert "Traceback" not in run_log
-    assert "Traceback" in (report.run_dir / "A" / "logs" / "M84_EucVISab_galfit.log").read_text()
+    assert (
+        "Traceback" in (report.run_dir / "A_fit" / "logs" / "M84_EucVISab_galfit.log").read_text()
+    )
 
 
 def test_parallel_workers_log_to_the_run_log(raw: Path, tmp_path: Path) -> None:
@@ -165,7 +169,7 @@ def test_parallel_workers_log_to_the_run_log(raw: Path, tmp_path: Path) -> None:
     assert "SpawnProcess" in log  # records came from the worker processes
     assert log.count("no initial conditions") >= 2
     for name in ("F150W", "EucVISab"):  # each worker also wrote its cube's log
-        cube_log = (report.run_dir / "A" / "logs" / f"M84_{name}_galfit.log").read_text()
+        cube_log = (report.run_dir / "A_fit" / "logs" / f"M84_{name}_galfit.log").read_text()
         assert f"M84 {name} galfit: failed" in cube_log
         assert "SpawnProcess" in cube_log
 
@@ -197,21 +201,21 @@ def test_interrupted_run_keeps_the_checkpoints(
     with pytest.raises(KeyboardInterrupt):
         run(_config(tmp_path, programs=["galfit"]))
     (run_dir,) = (tmp_path / "runs").iterdir()
-    assert [p.name for p in (run_dir / "A" / "checkpoints").iterdir()] == [
+    assert [p.name for p in (run_dir / "A_fit" / "checkpoints").iterdir()] == [
         "M84_EucVISab_galfit.parquet"
     ]
-    assert not (run_dir / "A" / "results").exists()
-    manifest = json.loads((run_dir / "A" / "manifest.json").read_text())
+    assert not (run_dir / "A_fit" / "results").exists()
+    manifest = json.loads((run_dir / "A_fit" / "manifest.json").read_text())
     assert manifest["status"] == "interrupted"
 
     # --resume: the finished cube is kept, the other runs, the results are written
     monkeypatch.setattr(run_module, "run_task", real)
     report = resume(run_dir, workers=1)
     assert report.ok and report.run_dir == run_dir
-    df = read_results(run_dir / "A" / "results")
+    df = read_results(run_dir / "A_fit" / "results")
     assert sorted(set(df["filter"])) == ["EucVISab", "F150W"]
-    assert not (run_dir / "A" / "checkpoints").exists()
-    manifest = json.loads((run_dir / "A" / "manifest.json").read_text())
+    assert not (run_dir / "A_fit" / "checkpoints").exists()
+    manifest = json.loads((run_dir / "A_fit" / "manifest.json").read_text())
     assert manifest["status"] == "finished"
     assert [c["filter"] for c in manifest["cubes"]] == ["EucVISab", "F150W"]
     (resumed,) = manifest["resumed"]
@@ -219,7 +223,7 @@ def test_interrupted_run_keeps_the_checkpoints(
     assert "resuming" in (run_dir / "cmod.log").read_text()
     with pytest.raises(ConfigError, match="already finished"):
         resume(run_dir)
-    with pytest.raises(ConfigError, match="not a run directory"):
+    with pytest.raises(ConfigError, match="has no stage A"):
         resume(tmp_path)
 
 

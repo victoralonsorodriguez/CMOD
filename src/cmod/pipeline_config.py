@@ -1,0 +1,77 @@
+"""Configuration of a whole pipeline (``cmod run``): the stages to run and the settings of each.
+
+A pipeline file has one section per stage, named like the stage directories of a run, each
+holding the settings of that stage (the same as a file of ``cmod fit``, ``cmod synthetic`` or
+``cmod recover``), or the path of such a file, relative to the pipeline file::
+
+    stages: [A, B, C]
+    A_fit: {galaxies: [NGC307], workers: 10, csv: true}
+    B_synthetic: ../B_synthetic/all_filters.yaml
+    C_recovery: {start: moments, workers: 10}
+
+A missing section means the defaults of that stage. Several files are layered in order, then
+the ``--set`` overrides (``A_fit.ellipse.sma=40``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from cmod.config import ConfigError, RunConfig, load_model, merge_settings, read_yaml
+from cmod.recover_run import RecoverConfig
+from cmod.stages import STAGE_DIRS, STAGES, Stage
+from cmod.synthetic_run import SyntheticConfig
+
+__all__ = ["PipelineConfig", "load_pipeline_config"]
+
+
+class PipelineConfig(BaseModel):
+    """Stages of ``cmod run`` and the configuration of each one."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    stages: list[Stage] = Field(default_factory=lambda: list(STAGES))
+    """Stages to run, in order; each reads the previous one, so none may be skipped."""
+    A_fit: RunConfig = Field(default_factory=RunConfig)
+    B_synthetic: SyntheticConfig = Field(default_factory=SyntheticConfig)
+    C_recovery: RecoverConfig = Field(default_factory=RecoverConfig)
+
+    @field_validator("stages")
+    @classmethod
+    def _contiguous(cls, stages: list[Stage]) -> list[Stage]:
+        index = sorted({STAGES.index(s) for s in stages})
+        if not index:
+            raise ValueError("no stage to run")
+        if index != list(range(index[0], index[-1] + 1)):
+            raise ValueError(f"stages {stages} skip one: each stage reads the previous one")
+        return [STAGES[i] for i in index]
+
+
+def _read_pipeline(path: Path) -> dict[str, Any]:
+    """A pipeline file, with the sections given as a path replaced by that file."""
+    data = read_yaml(path)
+    for name in STAGE_DIRS.values():
+        section = data.get(name)
+        if isinstance(section, str):
+            data[name] = read_yaml((path.parent / section).resolve())
+        elif section is not None and not isinstance(section, Mapping):
+            raise ConfigError(f"{path}: {name} must be settings or the path of a YAML file")
+    return data
+
+
+def load_pipeline_config(
+    paths: Sequence[Path] = (), overrides: Sequence[Mapping[str, Any]] = ()
+) -> PipelineConfig:
+    """Defaults, then each pipeline file, then each override.
+
+    Raises:
+        ConfigError: if a file cannot be read or the result is not valid.
+    """
+    data: dict[str, Any] = {}
+    for path in paths:
+        data = merge_settings(data, _read_pipeline(path))
+    return load_model(PipelineConfig, (), [data, *overrides])

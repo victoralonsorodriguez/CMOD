@@ -8,7 +8,7 @@ Found during the migration:
   uses every core by default; on a 301 × 301 synthetic plane (12 cores) one fit took 4.0 s
   against 0.9 s with `--max-threads 1` (0.5 s with 2), and with 6 workers the machine was
   oversubscribed (13 s per plane in stage C of NGC3393 F277W). Stage A and C now pass
-  `--max-threads 1` (`imfit.max_threads`, `recovery.imfit_max_threads`; `null` is 2025). Only
+  `--max-threads 1` (`imfit.max_threads`, `imfit_max_threads` of stage C; `null` is 2025). Only
   the speed changes (the 2025 oracles still pass).
 - The 2025 IMFIT runs use `--gain 4.76 --readnoise 5.0625 --sky 100`, hard-coded. Check where
   these values come from and whether they make sense for noiseless synthetic cubes.

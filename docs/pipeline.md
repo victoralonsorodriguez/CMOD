@@ -1,6 +1,6 @@
 # Pipeline
 
-What `cmod run` does to each cube, which module does it, and the conventions it follows. The
+What `cmod fit` (stage A) does to each cube, which module does it, and the conventions it follows. The
 numerics are those of the 2025 Master code (`legacy/master_2025`, commit `cc8745f`), migrated
 step by step with a test against its outputs; deliberate differences are listed at the end.
 
@@ -134,7 +134,7 @@ are in [physics_backlog.md](physics_backlog.md); software plans in [roadmap.md](
 ## Validation
 
 `tests/oracle/` compares each layer with the 2025 outputs (`data/oracle/master_2025`). The
-full stage-A run `configs/runs/m84_validation.yaml` (M84, F150W and EucVISab, GALFIT and
+full stage-A run `configs/A_fit/m84_validation.yaml` (M84, F150W and EucVISab, GALFIT and
 IMFIT, 109 frames each, run 2026-11-20) reproduced the 2025 tables:
 
 - every frame fitted, none failed;
