@@ -1,0 +1,63 @@
+# Target telescopes of stage B: the grid, PSF and depth every filter is "observed" with.
+#
+# PLACEHOLDERS: realistic orders of magnitude, to be replaced with the values of the real
+# mosaics (docs/physics_backlog.md). Each filter of filters.yaml names its telescope and may
+# set its own psf_fwhm_arcsec, zeropoint and sb_limit there.
+#
+#   pixel_scale:     arcsec per pixel of the mosaic.
+#   zeropoint:       AB magnitude of one count of the mosaic (m = zeropoint - 2.5 log10 counts).
+#   psf_fwhm_arcsec: FWHM of the Gaussian PSF used until real PSF images are added.
+#   sb_limit:        1-sigma surface-brightness limit in a 1 arcsec^2 box (mag/arcsec^2), used
+#                    by `background.kind: depth` (sigma per pixel = pixel_scale *
+#                    10^(-0.4 (sb_limit - zeropoint))).
+#   units:           what one count is (documentation only).
+
+telescopes:
+  JWST_NIRCam:
+    title: JWST NIRCam
+    pixel_scale: 0.03          # COSMOS-Web / CEERS / JADES mosaics (every filter at 0.03")
+    zeropoint: 28.09           # MJy/sr at 0.03"/px
+    sb_limit: 28.5             # ~5-sigma 28.2 mag point sources in r = 0.15" apertures
+    units: MJy/sr
+  Euclid_VIS:
+    title: Euclid VIS
+    pixel_scale: 0.1           # MER mosaics (native VIS pixel)
+    zeropoint: 23.9            # microJy per pixel
+    psf_fwhm_arcsec: 0.17
+    sb_limit: 27.3             # Wide Survey: 29.8 mag/arcsec^2 at 1 sigma in 10" x 10"
+    units: uJy
+  Euclid_NISP:
+    title: Euclid NISP
+    pixel_scale: 0.1           # MER mosaics resample NISP (native 0.3") to 0.1"
+    zeropoint: 23.9
+    psf_fwhm_arcsec: 0.48
+    sb_limit: 26.3
+    units: uJy
+  HST_ACS:
+    title: HST ACS/WFC
+    pixel_scale: 0.05          # drizzled mosaics (native 0.05"; deep fields also at 0.03")
+    zeropoint: 25.9            # electrons/s; per filter below
+    psf_fwhm_arcsec: 0.09
+    sb_limit: 28.0             # GOODS/CANDELS-like
+    units: electrons/s
+  HST_WFPC2:
+    title: HST WFPC2
+    pixel_scale: 0.1           # Wide Field chips (native 0.0996")
+    zeropoint: 22.0            # DN/s; per filter below (approximate)
+    psf_fwhm_arcsec: 0.17
+    sb_limit: 26.5
+    units: DN/s
+  SDSS:
+    title: SDSS
+    pixel_scale: 0.396
+    zeropoint: 22.5            # nanomaggies
+    psf_fwhm_arcsec: 1.3       # median seeing in r
+    sb_limit: 25.5
+    units: nanomaggies
+  UKIDSS:
+    title: UKIDSS (WFCAM)
+    pixel_scale: 0.4           # LAS mosaics
+    zeropoint: 22.5            # nanomaggies-like convention
+    psf_fwhm_arcsec: 0.8
+    sb_limit: 23.0
+    units: nanomaggies

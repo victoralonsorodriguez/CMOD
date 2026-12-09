@@ -1,9 +1,9 @@
 # Stages B and C on every filter of a stage-A run (used with cmod run --full).
-# The target is the same for every filter (JWST NIRCam-like grid and Gaussian PSF of F444W)
-# until the telescope catalogue exists: a pipeline test, not a result for Euclid, HST or Johnson.
+# Each filter is observed with its target of cmod/data/telescopes.yaml (placeholder values:
+# JWST NIRCam, Euclid VIS/NISP, HST ACS/WFPC2, SDSS and UKIDSS for Johnson).
 redshifts: all
 realizations: 1
 background: {kind: gaussian, sigma: 0.001}
 recovery: {start: moments}
-workers: 6
+workers: 10
 csv: true

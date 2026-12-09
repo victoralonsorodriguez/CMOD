@@ -48,6 +48,8 @@ def test_cmod_inject_writes_truth_cubes_and_results(tmp_path: Path) -> None:
     assert sorted(p.name for p in run.iterdir()) == ["B", "C", "cmod.log"]
     truth = pd.read_parquet(run / "B" / "truth" / "IC719.parquet")
     assert len(truth) == 4 and (truth["status"] == "ok").all()
+    assert (truth["pixel_scale"] == 0.03).all()  # F444W: JWST NIRCam in the catalogue
+    assert (run / "B" / "synthetic" / "psf_F444W.fits").is_file()
     cube = read_cube(run / "B" / "synthetic" / "IC719_F444W_imfit_r01.fits")
     assert cube.redshifts == [0.5, 1.0] and cube.image.shape == (2, 101, 101)
     results = pd.read_parquet(run / "C" / "results" / "IC719.parquet")
@@ -59,6 +61,8 @@ def test_cmod_inject_writes_truth_cubes_and_results(tmp_path: Path) -> None:
     manifest_b = json.loads((run / "B" / "manifest.json").read_text())
     assert manifest_b["status"] == "finished"
     assert manifest_b["stage_a"]["run"] == str(stage_a)
+    assert manifest_b["targets"]["F444W"]["telescope"] == "JWST_NIRCam"
+    assert manifest_b["targets"]["F444W"]["noise_sigma"] == 0.001
     assert len(manifest_b["tasks"]) == 2  # one per (cube, program)
     manifest_c = json.loads((run / "C" / "manifest.json").read_text())
     assert manifest_c["status"] == "finished" and len(manifest_c["tasks"]) == 4  # per cube

@@ -165,10 +165,18 @@ uv run cmod run configs/runs/<run>.yaml --full     # A, then B and C into <run>/
 uv run --extra plot python scripts/plot_injection.py runs/<run>      # into <run>/C/figures
 ```
 
-Settings (`--set KEY=VALUE` or YAML; defaults in parentheses): `redshifts` (`all`, a list, or
+The target telescope of each filter (pixel scale, zeropoint, PSF, depth) comes from
+`cmod/data/telescopes.yaml`, and which telescope each filter uses (and its own PSF FWHM,
+zeropoint or depth, if different) from `cmod/data/filters.yaml` (placeholder values, see
+[injection.md](injection.md)).
+
+Settings (`--set KEY=VALUE` or YAML; defaults in parentheses): `on_limit` (`inject` or
+`skip` the frames with a stage-A parameter on a limit), `redshifts` (`all`, a list, or
 `{low, high, step}`), `realizations` (1), `seed`, `magnitude_law` (`cosmological` or `none`),
-`target.pixel_scale` (0.03), `target.zeropoint` (28.09), `target.image_size` (301, odd),
-`target.psf_fwhm_arcsec` (0.145) or `target.psf_path`, `background.sigma` (0.001),
+`target.pixel_scale`, `target.zeropoint`, `target.psf_fwhm_arcsec` or `target.psf_path`
+(null: per filter from the catalogue; a value applies to every filter), `target.image_size`
+(301, odd), `background.kind` (`gaussian` with `background.sigma`, 0.001, or `depth` from the
+catalogue's 1σ limit or `background.sb_limit`), `recovery.imfit_max_threads` (1),
 `recovery.start` (`moments`, `isophotes`, `perturbed_truth`, `inout`), `recovery.inout_first`,
 `extensions` of the synthetic cubes, `workers`, `csv`, `keep_workdirs`.
 

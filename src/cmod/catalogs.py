@@ -1,4 +1,5 @@
-"""Reference data shipped with the package: photometric filters and galaxies.
+"""Reference data shipped with the package: photometric filters, galaxies and the target
+telescopes of stage B (``telescopes.yaml``, placeholder values).
 
 The data live in ``cmod/data/*.yaml`` (versioned with the code, like constants) and are
 validated with pydantic when loaded.
@@ -18,11 +19,15 @@ from cmod.cosmology import RedshiftFrame, velocity_to_redshift
 __all__ = [
     "FilterInfo",
     "GalaxyInfo",
+    "TargetInfo",
+    "TelescopeInfo",
     "filter_info",
     "filters",
     "galaxies",
     "galaxy_info",
     "systems",
+    "target_info",
+    "telescopes",
 ]
 
 
@@ -44,6 +49,12 @@ class FilterInfo(_Strict):
     wavelength: PositiveFloat = Field(description="reference wavelength (Å, SVO)")
     label: str
     """Short name shown in plots."""
+    telescope: str
+    """Target telescope of stages B and C (key of ``telescopes.yaml``)."""
+    psf_fwhm_arcsec: PositiveFloat | None = None
+    zeropoint: float | None = None
+    sb_limit: float | None = None
+    """Values of this filter that differ from its telescope's (``None``: the telescope's)."""
 
 
 class ManualInitial(_Strict):
@@ -92,6 +103,41 @@ class _FilterCatalog(_Strict):
         return self
 
 
+class TelescopeInfo(_Strict):
+    """A target telescope of stage B: mosaic grid, PSF and depth (placeholders)."""
+
+    title: str
+    pixel_scale: PositiveFloat = Field(description="arcsec per pixel")
+    zeropoint: float = Field(description="AB magnitude of one count")
+    psf_fwhm_arcsec: PositiveFloat | None = None
+    sb_limit: float = Field(description="1-sigma surface brightness in 1 arcsec^2 (mag/arcsec^2)")
+    units: str = ""
+
+
+class TargetInfo(_Strict):
+    """Target of one filter: its telescope's values with the filter's overrides."""
+
+    telescope: str
+    pixel_scale: PositiveFloat
+    zeropoint: float
+    psf_fwhm_arcsec: PositiveFloat
+    sb_limit: float
+
+    def sigma_per_pixel(self, sb_limit: float | None = None) -> float:
+        """Noise per pixel, in counts, of a 1-sigma limit ``sb_limit`` in 1 arcsec^2.
+
+        Gaussian noise of ``sigma`` per pixel gives ``sigma / pixel_scale`` in a box of
+        1 arcsec^2 (``1 / pixel_scale^2`` pixels): ``sigma = pixel_scale *
+        10^(-0.4 (sb_limit - zeropoint))``.
+        """
+        limit = self.sb_limit if sb_limit is None else sb_limit
+        return float(self.pixel_scale * 10 ** (-0.4 * (limit - self.zeropoint)))
+
+
+class _TelescopeCatalog(_Strict):
+    telescopes: dict[str, TelescopeInfo]
+
+
 class _GalaxyCatalog(_Strict):
     galaxies: dict[str, GalaxyInfo]
 
@@ -104,6 +150,11 @@ def _load(name: str) -> Any:
 @cache
 def _filter_catalog() -> _FilterCatalog:
     return _FilterCatalog.model_validate(_load("filters.yaml"))
+
+
+@cache
+def _telescope_catalog() -> _TelescopeCatalog:
+    return _TelescopeCatalog.model_validate(_load("telescopes.yaml"))
 
 
 @cache
@@ -140,3 +191,27 @@ def galaxy_info(name: str) -> GalaxyInfo:
     if name not in catalog:
         raise KeyError(f"unknown galaxy {name!r}; known: {', '.join(sorted(catalog))}")
     return catalog[name]
+
+
+def telescopes() -> dict[str, TelescopeInfo]:
+    """All target telescopes of stage B, by key (e.g. ``JWST_NIRCam``)."""
+    return dict(_telescope_catalog().telescopes)
+
+
+def target_info(name: str) -> TargetInfo:
+    """Target of one filter: its telescope's values with the ones the filter sets.
+
+    Raises:
+        KeyError: if the filter is unknown.
+        ValueError: if its telescope is unknown or no PSF FWHM is given.
+    """
+    info = filter_info(name)
+    catalog = _telescope_catalog().telescopes
+    if info.telescope not in catalog:
+        raise ValueError(f"filter {name!r}: unknown telescope {info.telescope!r}")
+    values = catalog[info.telescope].model_dump(exclude={"title", "units"})
+    values.update(info.model_dump(include={"psf_fwhm_arcsec", "zeropoint", "sb_limit"},
+                                  exclude_none=True))  # fmt: skip
+    if values["psf_fwhm_arcsec"] is None:
+        raise ValueError(f"filter {name!r}: no PSF FWHM (in filters.yaml or telescopes.yaml)")
+    return TargetInfo(telescope=info.telescope, **values)

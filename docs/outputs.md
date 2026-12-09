@@ -23,8 +23,9 @@ A/                 stage A, Sérsic fits of the MUSE cubes (cmod run)
 B/                 stage B, synthetic cubes (cmod run --full, cmod inject)
   config.yaml      resolved injection configuration (the same file in C/)
   manifest.json    the stage-A run it starts from (path, md5 of its results), every task
-  truth/<galaxy>.parquet   what is injected at each z, skipped frames with their reason
-  synthetic/<galaxy>_<filter>_<program>_rNN.fits  (and psf.fits)
+  truth/<galaxy>.parquet   what is injected at each z (target grid of the filter), skipped
+                           frames with their reason, on_limit: stage-A parameters on a limit
+  synthetic/<galaxy>_<filter>_<program>_rNN.fits  (and psf_<filter>.fits)
                    one cube per galaxy, filter, program and realization
   logs/            one log per (galaxy, filter, program)
 C/                 stage C, refit of the synthetic cubes

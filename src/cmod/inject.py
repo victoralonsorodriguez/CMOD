@@ -12,8 +12,8 @@ Stages B and C go to ``B/`` and ``C/`` of a run directory: the stage-A run itsel
                        B.1 truth table, skipped frames with their reason
     B/synthetic/<galaxy>_<filter>_<program>_rNN.fits
                        B: synthetic cubes (one plane per z), the input of stage C
-    B/synthetic/psf.fits
-                       target PSF
+    B/synthetic/psf_<filter>.fits
+                       target PSF of every filter
     B/logs/, C/logs/   one log per task (DEBUG)
     C/manifest.json    outcome of every stage-C task and the result files
     C/checkpoints/     stage-C table of every finished cube (removed at the end)
@@ -72,7 +72,7 @@ from cmod.runtime import (
 from cmod.synthetic.background import GaussianNoise
 from cmod.synthetic.build import build_cubes
 from cmod.synthetic.cube import cube_name, read_cube, write_cube
-from cmod.synthetic.truth import MagnitudeLaw, RedshiftRange, TargetGrid, truth_table
+from cmod.synthetic.truth import MagnitudeLaw, OnLimit, RedshiftRange, TargetGrid, truth_table
 
 __all__ = ["InjectConfig", "InjectReport", "inject", "load_inject_config", "stage_a_dir"]
 
@@ -103,14 +103,30 @@ class RedshiftRangeConfig(_Strict):
 
 
 class TargetConfig(_Strict):
-    """Target telescope grid and PSF (provisional defaults: JWST NIRCam F444W mosaics)."""
+    """Target telescope grid and PSF.
 
-    pixel_scale: float = Field(default=0.03, gt=0)
-    zeropoint: float = 28.09
+    ``null`` values come from the telescope of each filter (``telescope`` in
+    ``cmod/data/filters.yaml``, values in ``cmod/data/telescopes.yaml``; placeholders): JWST
+    NIRCam for the JWST filters, Euclid VIS/NISP, HST ACS/WFPC2, SDSS for Johnson U-I and
+    UKIDSS for Johnson J-K. A value given here applies to every filter.
+    """
+
+    pixel_scale: float | None = Field(default=None, gt=0)
+    zeropoint: float | None = None
     image_size: int = Field(default=301, gt=0)
-    psf_fwhm_arcsec: float = Field(default=0.145, gt=0)
+    psf_fwhm_arcsec: float | None = Field(default=None, gt=0)
     psf_path: FilePath | None = None
-    """A FITS PSF instead of the Gaussian (odd sides; renormalised)."""
+    """A FITS PSF instead of the Gaussian, for every filter (odd sides; renormalised)."""
+
+    def resolve(self, filter_name: str) -> catalogs.TargetInfo:
+        """Target of one filter: the catalogue values with the ones set here."""
+        info = catalogs.target_info(filter_name)
+        changes = {
+            key: value
+            for key in ("pixel_scale", "zeropoint", "psf_fwhm_arcsec")
+            if (value := getattr(self, key)) is not None
+        }
+        return info.model_copy(update=changes)
 
     @field_validator("image_size")
     @classmethod
@@ -121,10 +137,21 @@ class TargetConfig(_Strict):
 
 
 class BackgroundConfig(_Strict):
-    """Background of the synthetic images (Gaussian noise until real mosaics)."""
+    """Background of the synthetic images (Gaussian noise until real mosaics).
 
-    kind: Literal["gaussian"] = "gaussian"
+    ``gaussian``: ``sigma`` counts per pixel in every filter. ``depth``: the sigma of each
+    filter from a 1-sigma surface-brightness limit in 1 arcsec^2, ``sb_limit`` or, if null, the
+    telescope catalogue's (:meth:`cmod.catalogs.TargetInfo.sigma_per_pixel`).
+    """
+
+    kind: Literal["gaussian", "depth"] = "gaussian"
     sigma: float = Field(default=0.001, gt=0)
+    sb_limit: float | None = None
+
+    def sigma_for(self, target: catalogs.TargetInfo) -> float:
+        if self.kind == "gaussian":
+            return self.sigma
+        return target.sigma_per_pixel(self.sb_limit)
 
 
 class RecoveryConfig(_Strict):
@@ -150,6 +177,9 @@ class InjectConfig(_Strict):
     realizations: int = Field(default=1, ge=1)
     seed: int = Field(default=20261208, ge=0)
     magnitude_law: MagnitudeLaw = "cosmological"
+    on_limit: OnLimit = "inject"
+    """Frames whose stage-A fit has a parameter on a limit: injected (noted in the truth
+    table's ``on_limit`` column) or skipped."""
     target: TargetConfig = Field(default_factory=TargetConfig)
     background: BackgroundConfig = Field(default_factory=BackgroundConfig)
     recovery: RecoveryConfig = Field(default_factory=RecoveryConfig)
@@ -164,14 +194,21 @@ class InjectConfig(_Strict):
             return RedshiftRange(r.low, r.high, r.step)
         return self.redshifts
 
-    def grid(self) -> TargetGrid:
-        t = self.target
-        return TargetGrid(t.pixel_scale, t.zeropoint, t.image_size)
+    def grid(self, filter_name: str) -> TargetGrid:
+        """Target grid of one filter."""
+        t = self.target.resolve(filter_name)
+        return TargetGrid(t.pixel_scale, t.zeropoint, self.target.image_size)
 
-    def psf(self) -> Any:
-        t = self.target
-        source = t.psf_path if t.psf_path is not None else GaussianPsf(t.psf_fwhm_arcsec)
-        return target_psf(source, t.pixel_scale)
+    def psf(self, filter_name: str) -> Any:
+        """Target PSF image of one filter."""
+        t = self.target.resolve(filter_name)
+        path = self.target.psf_path
+        return target_psf(path if path is not None else GaussianPsf(t.psf_fwhm_arcsec),
+                          t.pixel_scale)  # fmt: skip
+
+    def noise_sigma(self, filter_name: str) -> float:
+        """Sigma of the Gaussian background of one filter (counts per pixel)."""
+        return self.background.sigma_for(self.target.resolve(filter_name))
 
 
 def load_inject_config(
@@ -250,10 +287,11 @@ def _build(
     try:
         truth = pd.read_parquet(task.truth)
         rows = truth[(truth["filter"] == task.filter) & (truth["program"] == task.program)]
-        background = GaussianNoise(config.background.sigma)
+        background = GaussianNoise(config.noise_sigma(task.filter))
         cubes = build_cubes(
-            rows, config.grid(), config.psf(), background, task.program, config.realizations,
-            config.seed, run_dir / "work" / "models" / task.label.replace(" ", "_"),
+            rows, config.grid(task.filter), config.psf(task.filter), background, task.program,
+            config.realizations, config.seed,
+            run_dir / "work" / "models" / task.label.replace(" ", "_"),
             meta={"STAGE": "B"}, keep_workdirs=config.keep_workdirs,
         )  # fmt: skip
         planes = 0
@@ -285,7 +323,8 @@ def _recover(
             timeout=config.recovery.timeout, imfit_max_threads=config.recovery.imfit_max_threads
         )
         rows = recover_cube(
-            cube, truth, config.grid(), config.psf(), task.program, task.workdir,
+            cube, truth, config.grid(task.filter), config.psf(task.filter), task.program,
+            task.workdir,
             start=config.recovery.start, inout_first=config.recovery.inout_first,
             perturbation=config.recovery.perturbation, settings=settings,
             realization=task.realization, label=task.label,
@@ -392,9 +431,8 @@ def _inject(
             **header, "stage_b": str(b_dir), "tasks": [], "results": [],
         }),
     }  # fmt: skip
-    grid = config.grid()
     (b_dir / SYNTHETIC).mkdir()
-    fits.writeto(b_dir / SYNTHETIC / "psf.fits", config.psf())
+    targets: dict[str, dict[str, object]] = {}
 
     # B.1: truth tables
     announce_stage(progress, "B", "truth tables and synthetic cubes")
@@ -408,16 +446,27 @@ def _inject(
             logger.warning("%s: nothing selected in the stage-A results", galaxy)
             continue
         z_local = catalogs.galaxy_info(galaxy).local_redshift(stage_a_config.redshift_frame)
-        truth = truth_table(stage_a, config.redshift_selection(), grid, z_local,
+        filters = sorted(set(stage_a["filter"]))
+        for filter_name in filters:
+            if filter_name not in targets:
+                targets[filter_name] = _target_record(config, filter_name)
+                fits.writeto(b_dir / SYNTHETIC / f"psf_{filter_name}.fits",
+                             config.psf(filter_name))  # fmt: skip
+        grids = {f: config.grid(f) for f in filters}
+        truth = truth_table(stage_a, config.redshift_selection(), grids, z_local,
                             stage_a_zeropoint=stage_a_config.zeropoint, law=config.magnitude_law,
-                            cosmology=stage_a_config.cosmology)  # fmt: skip
+                            cosmology=stage_a_config.cosmology,
+                            on_limit=config.on_limit)  # fmt: skip
         path = b_dir / TRUTH / f"{galaxy}.parquet"
         path.parent.mkdir(exist_ok=True)
         truth.to_parquet(path, index=False)
         if config.csv:
             truth.to_csv(path.with_suffix(".csv"), index=False)
         skipped = int((truth["status"] != "ok").sum())
-        logger.info("%s: truth table, %d rows, %d skipped", galaxy, len(truth), skipped)
+        on_limit = int((truth["on_limit"] != "").sum())
+        logger.info("%s: truth table, %d rows, %d skipped, %d with a stage-A parameter on a "
+                    "limit (%s)", galaxy, len(truth), skipped, on_limit,
+                    "injected" if config.on_limit == "inject" else "skipped")  # fmt: skip
         for (filter_name, program), _rows in truth.groupby(["filter", "program"], sort=True):
             build_tasks.append(BuildTask(
                 galaxy, str(filter_name), program, path, config.realizations,
@@ -425,6 +474,7 @@ def _inject(
             ))  # fmt: skip
     if not build_tasks:
         raise ConfigError("nothing to inject: check galaxies, filters and programs")
+    manifests["B"].update(targets=targets)
 
     outcomes: list[InjectOutcome] = []
 
@@ -483,6 +533,17 @@ def _inject(
     logger.info("injection finished: %d tasks ok, %d failed; results in %s",
                 len(outcomes) - failed, failed, c_dir / RESULTS)  # fmt: skip
     return InjectReport(run_dir, outcomes, written)
+
+
+def _target_record(config: InjectConfig, filter_name: str) -> dict[str, object]:
+    """Target of one filter as stored in the stage-B manifest."""
+    target = config.target.resolve(filter_name)
+    return {
+        **target.model_dump(),
+        "image_size": config.target.image_size,
+        "psf": str(config.target.psf_path or "gaussian"),
+        "noise_sigma": config.noise_sigma(filter_name),
+    }
 
 
 def _write_results(tasks: Sequence[RecoverTask], run_dir: Path, csv: bool) -> list[Path]:

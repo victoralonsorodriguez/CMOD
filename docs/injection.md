@@ -84,8 +84,12 @@ frame is an error). `redshifts` takes:
   odd, so there is one central pixel).
 
 **Frames that are not injected** stay in the table with `status: skipped` and a `reason`:
-failed stage-A fit, parameters flagged as suspect by GALFIT, or a parameter on a limit of the
-stage-A fit (constraints of GALFIT, limits of IMFIT).
+failed stage-A fit or parameters flagged as suspect by GALFIT. A parameter on a limit of the
+stage-A fit (constraints of GALFIT, limits of IMFIT: n, R_e and q or the ellipticity, within
+10⁻⁴ of the range) is written in `on_limit`; with `on_limit: inject` (default) the frame is
+injected all the same (the Sérsic model is valid, but that value was set by the constraint,
+not by the data), with `on_limit: skip` it is skipped with that `reason`. The column goes on
+to the stage-C results, so the recoveries of such frames can be told apart.
 
 Control case (milestone 1): R_e = 4 kpc at z = 1 with the default cosmology and 0.03″/px gives
 16.6 px.
@@ -181,27 +185,32 @@ synthetic/<galaxy>_<filter>_<program>_r00.fits
 
 ## Telescope catalogue
 
-Not implemented yet: the target is the `target` section of the configuration (provisional
-defaults: JWST NIRCam F444W mosaics). Planned: `cmod/data/telescopes.yaml` (versioned with
-the code, like `galaxies.yaml`) describes the targets. Paths are relative to `data/` (FITS files are not in git); the manifest records the
-md5 of every file used.
+`cmod/data/telescopes.yaml` (versioned with the code, like `galaxies.yaml`) describes the
+target telescopes: pixel scale and zeropoint of the mosaic, FWHM of the (Gaussian) PSF and a
+1σ surface-brightness limit in 1 arcsec². Each filter in `cmod/data/filters.yaml` names its
+`telescope` and sets its own PSF FWHM, zeropoint or limit where they differ. **The values are
+placeholders** (realistic orders of magnitude, to be replaced with those of the real mosaics):
 
-```yaml
-instruments:
-  jwst_nircam: {telescope: JWST, pixel_scale: 0.03, units: MJy/sr}
-  euclid_vis: {...}
-  hst_acs: {...}
-  muse_wfm: {telescope: VLT, pixel_scale: 0.2}          # source PSF of stage A
+| filters | telescope | pixel | zeropoint (units) | PSF FWHM | 1σ limit |
+|---|---|---|---|---|---|
+| F070W–F444W | JWST NIRCam (COSMOS-Web-like mosaics) | 0.03″ | 28.09 (MJy/sr) | 0.030–0.145″ (JDox) | 28.5 |
+| EucVISab | Euclid VIS (MER) | 0.1″ | 23.9 (µJy) | 0.17″ | 27.3 |
+| EucYab, EucJab, EucHab | Euclid NISP (MER, resampled to 0.1″) | 0.1″ | 23.9 (µJy) | 0.46–0.50″ | 26.3 |
+| HSTF435W F475W F555W F606W F814W | HST ACS/WFC | 0.05″ | 25.66–26.49 (e⁻/s) | 0.09–0.10″ | 28.0 |
+| HSTF300W F450W F569W F791W | HST WFPC2 (WF) | 0.1″ | 19.4–22.2 (DN/s) | 0.16–0.18″ | 24.5–26.5 |
+| Uve Vve Rve Ive | SDSS | 0.396″ | 22.5 (nanomaggies) | 1.2–1.5″ | 24.5–25.5 |
+| Jve Hve Kve | UKIDSS (SDSS has no near-infrared bands) | 0.4″ | 22.5 | 0.8″ | 22.5–23.5 |
 
-targets:                    # key: cube filter (cmod/data/filters.yaml)
-  F444W:
-    instrument: jwst_nircam
-    psf: {kind: gaussian, fwhm_arcsec: 0.145}           # later {path: psf/jwst_nircam/F444W.fits}
-    background: {science: backgrounds/cosmos_web/F444W_sci.fits, error: ...}
-```
+`target` in the configuration overrides the catalogue: a `pixel_scale`, `zeropoint`,
+`psf_fwhm_arcsec` or `psf_path` given there applies to every filter (`null`, the default: the
+catalogue value of each filter). `image_size` (301) is common. The stage-B manifest records
+the target and noise sigma of every filter; the PSFs go to `B/synthetic/psf_<filter>.fits`.
 
-A cube filter without a target (the generic Johnson filters `*ve`) cannot go through stages B
-and C until one is chosen.
+The noise is `background.kind: gaussian` (default): `sigma` counts per pixel in every filter,
+as before. With different zeropoints and pixel scales a fixed sigma means a different depth
+in each telescope; `background.kind: depth` takes the sigma of each filter from its 1σ limit
+(`sigma = pixel_scale · 10^(−0.4 (limit − zeropoint))`, or `background.sb_limit` for every
+filter). Which one becomes the default is pending (`docs/physics_backlog.md`, item 17).
 
 ## Command line and configuration
 
@@ -225,11 +234,13 @@ realizations: 1
 seed: 20261208
 magnitude_law: cosmological       # or none
 image_size: 301                   # odd: one central pixel
+on_limit: inject                  # or skip: frames with a stage-A parameter on a limit
 target: {}                        # overrides of the catalogue entry (pixel_scale, psf, ...)
-background: {kind: gaussian, sigma: 0.001}
+background: {kind: gaussian, sigma: 0.001}   # or {kind: depth} (sb_limit of the catalogue)
 recovery:
   start: moments                  # or isophotes, perturbed_truth, inout
   inout_first: moments            # first z of the inout chain
+  imfit_max_threads: 1            # IMFIT --max-threads (null: every core, much slower)
   perturbation: {r_e: 0.2, n: 0.3, magnitude: 0.3, axis_ratio: 0.1, pa_deg: 10}
   constraints: {centre: 3, magnitude: 2, r_e: [0.5, 500], n: [0.2, 8]}
 workers: 4

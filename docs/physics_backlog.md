@@ -100,8 +100,9 @@ Found during the migration:
   `pa_half_width: null`) the frames ran but the PA stayed on the edge in 106 of 109. The PA is
   periodic: `pa_half_width: 90` lets it range over ±90° around each start, which never cuts
   through an orientation; the table folds it into [−90, 90). Stage C already used a wide
-  window (`[-180, 360]`). The GALFIT constraint (`[-90, 90]`) has the same issue for galaxies
-  near PA = ±90 (not changed).
+  window (`[-180, 360]`). GALFIT does not have the issue: it wraps the PA across ±90 by
+  itself (a galaxy at 92° = −88° started at 80° is found at −88° with the 2025 constraint
+  `[-90, 90]`; `tests/integration/test_centre_modes.py`), so its constraint is unchanged.
 - The `-hr` command-line switch of `py_initial_condition.py` (keep every other isophote in the
   bulge fit) was not used in the 2025 runs and is not migrated.
 - **GALFIT parameters flagged with `*`** (problems such as hitting a constraint) were set to
@@ -208,15 +209,18 @@ result. Not to be solved during the implementation.
 11. **Inverse crime.** In a chain the same program renders and refits the model with the same
     Sérsic definition, so the noiseless loop is optimistic. Possible check: render with one
     program and refit with the other, as a diagnostic outside the pipeline.
-12. **Johnson filters (`*ve` cubes)** have no target instrument yet (pixel scale, PSF,
-    background); they stay in stage A until one is chosen.
+12. **Johnson filters (`*ve` cubes)**: observed as SDSS (U V R I) and UKIDSS (J H K) in the
+    placeholder catalogue; to be confirmed.
 13. **Refit settings**: blind start from the image moments by default (or isophotes, the
     perturbed truth, or an inout chain across z), and constraints wider than those of stage
     A; values to be justified, and the four starts compared. Provisional
     (`cmod.recovery.refit`): centre ±3 px and magnitude ±3 of the start, n 0.2–8, R_e
     0.3–1000 px, q ≥ 0.02 (IMFIT: ellipticity ≤ 0.98, I_e within ×1000 of the start).
-14. **Frames not injected**: failed stage-A fit, suspect parameters or a parameter on a limit
-    of the stage-A fit; check that the criterion does not remove the interesting frames.
+14. **Frames not injected**: failed stage-A fit or suspect parameters. A parameter on a limit
+    of the stage-A fit (`on_limit` column) is injected by default since 2026-12-09
+    (`on_limit: inject`; `skip` before): in NGC3393 GALFIT n = 6 in 488 of 1853 frames and
+    IMFIT ellipticity = 0.05 in 618 would otherwise be lost. Decide with more cubes whether
+    those recoveries are kept, flagged or dropped, or whether the stage-A limit of n widens.
 15. **Size of the synthetic image.** The model is truncated at the image edges (301 px: n = 4
     with R_e = 16.6 px loses 3 % of its light). Check that the image is large enough at
     every z, or size it from R_e and n.
@@ -228,4 +232,7 @@ result. Not to be solved during the implementation.
     depth of the target field. Default lowered to 0.001 counts/pixel on 2026-12-08: with 0.01
     the IC719 run (all filters) lost the galaxy from magnitude ~27-28 on (a mag-29.7 Sérsic
     with R_e = 15 px and q = 0.3 has S/N ≈ 0.8 within R_e; ≈ 8 with 0.001), so a quarter of the
-    GALFIT recoveries collapsed to R_e ≈ 0.3 px. Still arbitrary: a pipeline choice.
+    GALFIT recoveries collapsed to R_e ≈ 0.3 px. Still arbitrary: a pipeline choice. With the
+    telescope catalogue (2026-12-09) the same sigma in counts means a different depth in each
+    telescope (other zeropoints and pixel scales); `background.kind: depth` derives sigma from
+    the catalogue's 1σ surface-brightness limit (placeholders). Decide which is the default.
