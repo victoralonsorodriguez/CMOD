@@ -90,6 +90,11 @@ class ImfitSetup:
     """Sigma image; when given, IMFIT takes the errors from it (no gain, read noise, sky)."""
     mask: str | None = None
     """Mask image (non-zero = ignored)."""
+    max_threads: int | None = None
+    """``--max-threads``: IMFIT uses every core by default, which on images of a few hundred
+    pixels is slower than one thread (4 s against 0.9 s per fit on a 301 x 301 plane, 12
+    cores) and oversubscribes the machine when several fits run in parallel. ``None``: the
+    IMFIT default (2025)."""
 
 
 def _range(low: float, high: float) -> str:
@@ -179,6 +184,7 @@ def command(
               "--sky", format_number(setup.sky)]
     )  # fmt: skip
     mask = ["--mask", setup.mask] if setup.mask is not None else []
+    threads = [] if setup.max_threads is None else ["--max-threads", str(setup.max_threads)]
     return [
         executable,
         image,
@@ -192,6 +198,7 @@ def command(
         model_out,
         "--save-residual",
         residual_out,
+        *threads,
     ]
 
 

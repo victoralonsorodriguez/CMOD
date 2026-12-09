@@ -95,6 +95,9 @@ class ImfitConfig(_Strict):
     first_limits: ImfitLimits = ImfitLimits(pa_half_width=PA_HALF_WIDTH)
     inout_limits: ImfitLimits = replace(INOUT_LIMITS, pa_half_width=PA_HALF_WIDTH)
     timeout: PositiveFloat = Field(default=600.0, description="seconds per fit")
+    max_threads: PositiveInt | None = Field(
+        default=1, description="IMFIT --max-threads (null: every core, 2025; slower here)"
+    )
     executable: str = "imfit"
 
 
@@ -218,7 +221,11 @@ class RunConfig(_Strict):
                 executable=self.galfit.executable,
             )
         setup = ImfitSetup(
-            psf=PSF_NAME, gain=self.imfit.gain, readnoise=self.imfit.readnoise, sky=self.imfit.sky
+            psf=PSF_NAME,
+            gain=self.imfit.gain,
+            readnoise=self.imfit.readnoise,
+            sky=self.imfit.sky,
+            max_threads=self.imfit.max_threads,
         )
         return ImfitBackend(
             galaxy=galaxy,

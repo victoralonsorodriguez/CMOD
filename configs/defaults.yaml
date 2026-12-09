@@ -84,6 +84,7 @@ imfit:
     i_e_factor: null
     pa_half_width: 90.0
   timeout: 600.0
+  max_threads: 1
   executable: imfit
 redshift_frame: cmb
 cosmology:

@@ -147,7 +147,7 @@ are relative to the current directory. The resolved configuration is saved in ev
 | `profile` | 2025 values | Sérsic + exponential profile fit for the initial conditions |
 | `psf` | Moffat 2025 | `{fwhm, beta}` (pixels) for a Moffat, or `{path: file.fits}` |
 | `galfit` | 2025 values | `constraints`, `timeout` (s per fit), `executable` |
-| `imfit` | 2025 values, PA window ±90° | `gain`, `readnoise`, `sky`, `first_limits`, `inout_limits`, `timeout`, `executable`; the PA ranges over ±`pa_half_width` (90°) around the start, `pa_half_width: null` gives the fixed 2025 window (`[0, 180]` at z = 0, `[1, 179]` after) |
+| `imfit` | 2025 values, PA window ±90°, one thread | `gain`, `readnoise`, `sky`, `first_limits`, `inout_limits`, `timeout`, `executable`; the PA ranges over ±`pa_half_width` (90°) around the start, `pa_half_width: null` gives the fixed 2025 window (`[0, 180]` at z = 0, `[1, 179]` after); `max_threads: 1` (IMFIT `--max-threads`: on these images one thread is ~4× faster than every core; `null` is 2025) |
 | `redshift_frame` | `cmb` | local redshift used for the kpc scale: `heliocentric` or `cmb` |
 | `cosmology` | `{h0: 70, omega_m: 0.3}` | flat ΛCDM for the kpc scale |
 

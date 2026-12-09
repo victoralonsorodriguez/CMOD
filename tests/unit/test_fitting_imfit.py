@@ -178,3 +178,10 @@ def test_no_pa_guard_with_a_pa_window() -> None:
     assert windowed.next_model(near_zero).pa_deg == 0.5
     assert windowed.next_model(replace(MODEL, pa_deg=185)).pa_deg == 185
     assert imfit.ImfitBackend(galaxy="x").next_model(near_zero).pa_deg == 2
+
+
+def test_command_limits_the_threads_only_when_asked() -> None:
+    default = imfit.command("imfit", "f", "c", imfit.ImfitSetup(psf="p"), "m", "r")
+    assert "--max-threads" not in default  # the 2025 command
+    one = imfit.command("imfit", "f", "c", imfit.ImfitSetup(psf="p", max_threads=1), "m", "r")
+    assert one[-2:] == ["--max-threads", "1"]

@@ -46,6 +46,7 @@ def test_defaults_reproduce_the_2025_runs() -> None:
     assert config.imfit.inout_limits == replace(INOUT_LIMITS, pa_half_width=90)
     assert config.imfit.first_limits == ImfitLimits(pa_half_width=90)
     assert config.backend("imfit", "M84").inout_limits.pa_half_width == 90  # type: ignore[attr-defined]
+    assert config.backend("imfit", "M84").setup.max_threads == 1  # type: ignore[attr-defined]
 
 
 def test_configs_defaults_yaml_is_in_sync() -> None:

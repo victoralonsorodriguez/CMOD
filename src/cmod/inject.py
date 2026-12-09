@@ -134,6 +134,8 @@ class RecoveryConfig(_Strict):
     inout_first: Literal["moments", "isophotes", "perturbed_truth"] = "moments"
     perturbation: Perturbation = Field(default_factory=Perturbation)
     timeout: float = Field(default=600.0, gt=0)
+    imfit_max_threads: int | None = Field(default=1, gt=0)
+    """IMFIT ``--max-threads`` (null: every core; much slower on these images)."""
 
 
 class InjectConfig(_Strict):
@@ -279,7 +281,9 @@ def _recover(
         cube = read_cube(task.cube)
         truth = pd.read_parquet(task.truth)
         truth = truth[(truth["filter"] == task.filter) & (truth["program"] == task.program)]
-        settings = RefitSettings(timeout=config.recovery.timeout)
+        settings = RefitSettings(
+            timeout=config.recovery.timeout, imfit_max_threads=config.recovery.imfit_max_threads
+        )
         rows = recover_cube(
             cube, truth, config.grid(), config.psf(), task.program, task.workdir,
             start=config.recovery.start, inout_first=config.recovery.inout_first,

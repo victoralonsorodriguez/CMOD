@@ -67,6 +67,8 @@ class RefitSettings:
     timeout: float = 600.0
     galfit_executable: str = "galfit"
     imfit_executable: str = "imfit"
+    imfit_max_threads: int | None = 1
+    """IMFIT ``--max-threads`` (:class:`cmod.fitting.imfit.ImfitSetup`)."""
 
 
 def refit(
@@ -170,7 +172,9 @@ def _imfit(
     (workdir / imfit.CONFIG_NAME).write_text(
         imfit.config_text("synthetic", start, settings.imfit_limits)
     )
-    setup = imfit.ImfitSetup(psf=PSF_NAME, noise=SIGMA_NAME, mask=mask)
+    setup = imfit.ImfitSetup(
+        psf=PSF_NAME, noise=SIGMA_NAME, mask=mask, max_threads=settings.imfit_max_threads
+    )
     result = imfit.run_imfit(
         workdir,
         IMAGE_NAME,
