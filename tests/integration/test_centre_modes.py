@@ -66,3 +66,47 @@ def test_centre_modes(tmp_path: Path, program: str, mode: str) -> None:
     else:  # the window is ±1 px around the anchor (= the start here)
         assert ANCHOR[0] - 1 - 1e-6 <= x <= ANCHOR[0] + 1 + 1e-6
         assert ANCHOR[1] - 1 - 1e-6 <= y <= ANCHOR[1] + 1 + 1e-6
+
+
+# GALFIT needs no PA window: with the 2025 constraint [-90, 90] a galaxy at 92 (= -88) started
+# at 80 is found at -88 (GALFIT wraps the angle; a range that does not hold the wrapped value,
+# such as [-10, 170], pins it on 90 instead). IMFIT does not wrap: it needs the window.
+
+
+@pytest.mark.parametrize(
+    ("program", "window", "true_pa", "start_pa", "expected"),
+    [
+        pytest.param("galfit", None, 92.0, 80.0, -88.0, marks=pytest.mark.galfit),
+        # IMFIT 2025 (z > 0): [1, 179]; a galaxy at 182 (= 2) started at 170 ends on 179
+        pytest.param("imfit", None, 182.0, 170.0, 179.0, marks=pytest.mark.imfit),
+        pytest.param("imfit", 90.0, 182.0, 170.0, 2.0, marks=pytest.mark.imfit),
+    ],
+)
+def test_pa_across_the_edge_of_the_2025_limits(
+    tmp_path: Path,
+    program: str,
+    window: float | None,
+    true_pa: float,
+    start_pa: float,
+    expected: float,
+) -> None:
+    from dataclasses import replace
+
+    from cmod.fitting.imfit import INOUT_LIMITS
+    from cmod.results import fold_pa
+
+    truth = _shape(SersicModel(x=TRUE_CENTRE[0], y=TRUE_CENTRE[1], r_e=10.0, n=1.5,
+                               pa_deg=true_pa, magnitude=18.0, axis_ratio=0.5))  # fmt: skip
+    image = render_model(truth, GRID, PSF, "galfit", tmp_path / "model")
+    start = _shape(SersicModel(x=TRUE_CENTRE[0], y=TRUE_CENTRE[1], r_e=11.0, n=1.3,
+                               pa_deg=start_pa, magnitude=18.2, axis_ratio=0.6))  # fmt: skip
+    workdir = tmp_path / "fit"
+    workdir.mkdir()
+    fits.writeto(workdir / PSF_NAME, PSF)
+    backend = (
+        GalfitBackend(zeropoint=GRID.zeropoint, pixel_scale=GRID.pixel_scale)
+        if program == "galfit"
+        else ImfitBackend(galaxy="test", inout_limits=replace(INOUT_LIMITS, pa_half_width=window))
+    )
+    result = backend.fit(image, fits.Header(), start, first=False, workdir=workdir)
+    assert fold_pa(result.model.pa_deg) == pytest.approx(fold_pa(expected), abs=0.5)

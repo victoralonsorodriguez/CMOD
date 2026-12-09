@@ -192,9 +192,14 @@ result. Not to be solved during the implementation.
 4. **MUSE PSF of stage A** (representativeness, variation with wavelength). Provisional: the
    stacked MUSE PSF, not the Moffat used for parity.
 5. **Target PSF** (STPSF or empirical from the mosaic) and its sampling. Provisional: Gaussian,
-   FWHM 0.145″ for F444W.
-6. **Target pixel scale**: the native NIRCam LW scale is 0.063″; it must match the mosaic used.
-   Provisional: 0.03″/px.
+   FWHM per filter (`cmod/data/filters.yaml`, else its telescope's; NIRCam: JDox values,
+   0.030–0.145″).
+6. **Target pixel scale and zeropoint** of every filter (`cmod/data/telescopes.yaml` and
+   the `telescope` of each filter in `filters.yaml`,
+   2026-12-09): **placeholders** to be replaced with the real mosaics. NIRCam 0.03″ in every
+   filter (the native LW scale is 0.063″), Euclid MER 0.1″ (NISP native 0.3″), HST ACS 0.05″,
+   WFPC2 0.1″ (zeropoints approximate), SDSS 0.396″ for Johnson U–I and UKIDSS 0.4″ for
+   Johnson J–K (SDSS has no near-infrared bands; is UKIDSS the right choice?).
 7. **Background**: field, selection of the cutouts, correlated noise of the drizzled mosaics,
    and the Poisson noise of the galaxy itself (not added). Provisional: Gaussian white noise,
    then cutouts of a real mosaic.

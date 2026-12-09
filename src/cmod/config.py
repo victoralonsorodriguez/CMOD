@@ -70,17 +70,17 @@ class PsfFile(_Strict):
     path: FilePath
 
 
+PA_HALF_WIDTH = 90.0
+"""Default IMFIT PA window: ±90 deg around the start (2025: fixed ``[0, 180]`` / ``[1, 179]``,
+``pa_half_width: null``). GALFIT needs none: it wraps the PA across +-90 by itself."""
+
+
 class GalfitConfig(_Strict):
     """GALFIT settings."""
 
     constraints: GalfitConstraints = GalfitConstraints()
     timeout: PositiveFloat = Field(default=600.0, description="seconds per fit")
     executable: str = "galfit"
-
-
-PA_HALF_WIDTH = 90.0
-"""Default IMFIT PA window: ±90 deg around the start (2025: fixed ``[0, 180]`` / ``[1, 179]``,
-``pa_half_width: null``)."""
 
 
 class ImfitConfig(_Strict):
