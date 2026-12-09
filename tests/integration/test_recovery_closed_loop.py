@@ -63,3 +63,46 @@ def test_noiseless_model_is_recovered(
     assert fit.magnitude == pytest.approx(20.5, abs=TOLERANCE["magnitude"])
     assert (fit.x, fit.y) == pytest.approx((151, 151), abs=TOLERANCE["centre"])
     assert not result.suspect
+
+
+SDSS = TargetGrid(pixel_scale=0.396, zeropoint=22.5, image_size=101)
+SDSS_PSF = target_psf(GaussianPsf(1.4), SDSS.pixel_scale)  # FWHM 3.5 px
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "program",
+    [
+        pytest.param("galfit", marks=pytest.mark.galfit),
+        pytest.param("imfit", marks=pytest.mark.imfit),
+    ],
+)
+def test_noiseless_source_smaller_than_the_psf_is_recovered_from_the_moments(
+    tmp_path: Path, program: str
+) -> None:
+    """Regression (2026-12-09): M84 in V at z = 2, R_e 0.71 px under a 3.5 px PSF, no noise.
+    From the moments start (R_e about 2 px, the source convolved with the PSF) IMFIT stopped
+    in a local minimum (n + 1, R_e + 25 %, chi2_nu 1350 against 1.00 at the truth); the extra
+    starts of stage C (multistart) bring it to the truth. GALFIT needs none."""
+    import pandas as pd
+
+    from cmod.recovery.cube import recover_cube
+    from cmod.recovery.starts import MultiStart
+    from cmod.synthetic.cube import SyntheticCube
+
+    truth = complete(
+        SersicModel(x=51, y=51, r_e=0.7131, n=1.5293, pa_deg=-40.26, magnitude=21.0,
+                    axis_ratio=0.8192),
+        SDSS.zeropoint,
+    )  # fmt: skip
+    image = render_model(truth, SDSS, SDSS_PSF, program, tmp_path / "model")  # type: ignore[arg-type]
+    sigma = np.full(image.shape, 1e-6 * float(image.max()))  # as stage B: tiny Gaussian noise
+    image = image + np.random.default_rng(1).normal(0.0, sigma)
+    cube = SyntheticCube(image[None], sigma[None], [2.0], [1])
+    row = {"z": 2.0, "kpc_per_arcsec": 8.5, "magnitude_shift": 0.0}
+    (fit,) = recover_cube(cube, pd.DataFrame([row]), SDSS, SDSS_PSF, program, tmp_path / "fit",  # type: ignore[arg-type]
+                          multistart=MultiStart())  # fmt: skip
+    assert fit["status"] == "ok", fit["reason"]
+    assert fit["r_e"] == pytest.approx(truth.r_e, rel=0.01)
+    assert fit["n"] == pytest.approx(truth.n, abs=0.02)
+    assert fit["chi2_nu"] == pytest.approx(1.0, abs=0.05)

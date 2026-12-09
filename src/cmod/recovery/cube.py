@@ -11,6 +11,7 @@ import math
 import shutil
 import time
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -20,10 +21,13 @@ from numpy.typing import NDArray
 from cmod.fitting.base import FitError, FitResult, SersicModel
 from cmod.recovery.refit import Program, RefitSettings, refit
 from cmod.recovery.starts import (
+    MultiStart,
     Perturbation,
     StartError,
     StartMode,
     complete,
+    extra_starts,
+    half_light_radius,
     isophote_start,
     moments_start,
     perturbed_truth,
@@ -45,7 +49,7 @@ START_PARAMETERS = ("x", "y", "magnitude", "r_e", "n", "axis_ratio", "pa_deg")
 TRUTH_KEPT = tuple(c for c in TRUTH_COLUMNS if c not in {"status", "reason"})
 
 RECOVERY_COLUMNS = (
-    *TRUTH_KEPT, "realization", "seed", "stage", "status", "reason", "start_mode",
+    *TRUTH_KEPT, "realization", "seed", "stage", "status", "reason", "start_mode", "starts",
     *(f"start_{p}" for p in START_PARAMETERS),
     *(c for p in PARAMETERS for c in (p, f"{p}_err")),
     "r_e_arcsec", "r_e_kpc", "chi2", "chi2_nu", "suspect", "flags", "seconds",
@@ -53,6 +57,76 @@ RECOVERY_COLUMNS = (
 """Columns of the stage-C results: the truth, the start and the recovered parameters."""
 
 PlaneCallback = Callable[[int, int, float], None]
+
+DEGENERATE = "multistart_degenerate"
+"""Flag of a plane where another start ended with almost the same chi-squared (within
+:data:`DEGENERATE_CHI2`) but a different R_e or n: the data do not decide between them."""
+DEGENERATE_CHI2 = 0.01
+"""Relative chi-squared difference below which two fits are equally good."""
+
+
+def _best_fit(
+    starts: Sequence[tuple[str, SersicModel]],
+    more: Callable[[], Sequence[tuple[str, SersicModel]]],
+    fit: Callable[[SersicModel, Path], FitResult],
+    fit_dir: Path,
+    multistart: MultiStart | None,
+) -> tuple[str, FitResult, list[tuple[str, FitResult | None]], list[Path]]:
+    """Fit from the first start; if its chi2_nu is above the threshold (or it fails) and
+    multistart is on, from every extra start too; the start and fit with the lowest
+    chi-squared, every attempt and their directories.
+
+    Raises:
+        FitError: if every attempt fails (the error of the first one).
+    """
+    attempts: list[tuple[str, FitResult | None]] = []
+    dirs: list[Path] = []
+    first_error: FitError | None = None
+    queue = list(starts)
+    extended = False
+    while queue:
+        label, start = queue.pop(0)
+        directory = fit_dir if not dirs else fit_dir.with_name(f"{fit_dir.name}_{label}")
+        dirs.append(directory)
+        try:
+            result: FitResult | None = fit(start, directory)
+        except FitError as exc:
+            first_error = first_error or exc
+            result = None
+        attempts.append((label, result))
+        good = result is not None and (
+            multistart is None or result.chi2_nu <= multistart.accept_chi2_nu
+        )
+        if good or multistart is None or not multistart.enabled:
+            break
+        if not extended:
+            queue.extend(more())
+            extended = True
+    done = [(label, r) for label, r in attempts if r is not None]
+    if not done:
+        assert first_error is not None
+        raise first_error
+    label, best = min(done, key=lambda item: item[1].chi2)
+    return label, best, attempts, dirs
+
+
+def _fit_plane(image: FloatArray, sigma: FloatArray, mask: NDArray[np.integer] | None,
+               grid: TargetGrid, psf: FloatArray, program: Program,
+               settings: RefitSettings | None, start: SersicModel,
+               directory: Path) -> FitResult:  # fmt: skip
+    return refit(image, sigma, start, grid, psf, program, directory, mask, settings)
+
+
+def _degenerate(best: FitResult, attempts: Sequence[tuple[str, FitResult | None]]) -> bool:
+    for _, other in attempts:
+        if other is None or other is best:
+            continue
+        close = other.chi2 <= best.chi2 * (1 + DEGENERATE_CHI2)
+        apart = (abs(other.model.r_e / best.model.r_e - 1) > 0.1
+                 or abs(other.model.n - best.model.n) > 0.3)  # fmt: skip
+        if close and apart:
+            return True
+    return False
 
 
 def _start(
@@ -115,6 +189,7 @@ def recover_cube(
     label: str = "",
     keep_workdirs: bool = False,
     on_plane: PlaneCallback | None = None,
+    multistart: MultiStart | None = None,
 ) -> list[dict[str, object]]:
     """Refit every plane of a synthetic cube; one results row per plane.
 
@@ -132,10 +207,13 @@ def recover_cube(
         label: prefix of the log messages.
         keep_workdirs: keep the fit directories of good fits too.
         on_plane: progress callback ``(done, total, z)``.
+        multistart: extra starts of a plane whose first fit is not good enough (None: one
+            start per plane).
     """
     if inout_first == "inout":
         raise ValueError("inout_first must be a start of a single plane")
     by_z = {round(float(row["z"]), 2): row for row in truth.to_dict("records")}
+    psf_r50 = half_light_radius(psf) if multistart is not None and multistart.enabled else 0.0
     rows: list[dict[str, object]] = []
     previous: tuple[SersicModel, Mapping[str, object]] | None = None
     total = cube.n_planes
@@ -148,23 +226,42 @@ def recover_cube(
         mask = None if cube.mask is None else cube.mask[index]
         row: dict[str, object] = {c: truth_row.get(c) for c in TRUTH_KEPT}
         row.update({"realization": realization, "seed": seed, "stage": "C"})
-        mode: StartMode = start
+        mode: str = start
+        rescaled = None
+        if previous is not None:
+            fit, prev_truth = previous
+            rescaled = rescale(
+                fit,
+                float(prev_truth["kpc_per_arcsec"]) / float(truth_row["kpc_per_arcsec"]),  # type: ignore[arg-type]
+                float(truth_row["magnitude_shift"]) - float(prev_truth["magnitude_shift"]),  # type: ignore[arg-type]
+                grid.zeropoint,
+            )
+        fit_dir = workdir / f"z{z:.2f}"
+        dirs: list[Path] = [fit_dir]
         try:
-            if start == "inout" and previous is not None:
-                fit, prev_truth = previous
-                first_model = rescale(
-                    fit,
-                    float(prev_truth["kpc_per_arcsec"]) / float(truth_row["kpc_per_arcsec"]),  # type: ignore[arg-type]
-                    float(truth_row["magnitude_shift"]) - float(prev_truth["magnitude_shift"]),  # type: ignore[arg-type]
-                    grid.zeropoint,
-                )
+            if start == "inout" and rescaled is not None:
+                first_model = rescaled
             else:
                 mode = inout_first if start == "inout" else start
                 first_model = _start(mode, image, sigma, mask, truth_row, grid, seed, perturbation)
             row["start_mode"] = mode
             row.update({f"start_{p}": getattr(first_model, p) for p in START_PARAMETERS})
-            fit_dir = workdir / f"z{z:.2f}"
-            result = refit(image, sigma, first_model, grid, psf, program, fit_dir, mask, settings)
+
+            def more(first: SersicModel = first_model, before: SersicModel | None = rescaled,
+                     inout: bool = start == "inout") -> list[tuple[str, SersicModel]]:  # fmt: skip
+                assert multistart is not None
+                extra = extra_starts(first, psf_r50, multistart, grid.zeropoint)
+                if multistart.previous and before is not None and not inout:
+                    extra.insert(0, ("previous", before))  # usually the closest one
+                return extra
+
+            chosen, result, attempts, dirs = _best_fit(
+                [(mode, first_model)],
+                more,
+                partial(_fit_plane, image, sigma, mask, grid, psf, program, settings),
+                fit_dir,
+                multistart,
+            )
         except (StartError, FitError) as exc:
             logger.warning("%s: z=%.2f %s failed: %s", label, z, row.get("start_mode", mode), exc)
             row.update({"status": "failed", "reason": f"{type(exc).__name__}: {exc}"})
@@ -173,9 +270,18 @@ def recover_cube(
         else:
             row.update(_fitted(result, grid, float(truth_row["kpc_per_arcsec"])))
             row.update({"status": "ok", "reason": ""})
+            if chosen != mode:
+                row["start_mode"] = f"{mode}+{chosen}"
+            row["starts"] = " ".join(
+                f"{label}:{'failed' if r is None else format(r.chi2_nu, '.4g')}"
+                for label, r in attempts
+            )
+            if _degenerate(result, attempts):
+                row["flags"] = " ".join(filter(None, [str(row["flags"]), DEGENERATE]))
             previous = (result.model, truth_row)
             if not keep_workdirs:
-                shutil.rmtree(fit_dir, ignore_errors=True)
+                for directory in dirs:
+                    shutil.rmtree(directory, ignore_errors=True)
             logger.debug("%s: z=%.2f %s chi2_nu=%.4f", label, z, result.model, result.chi2_nu)
         row["seconds"] = time.perf_counter() - t0
         rows.append(row)

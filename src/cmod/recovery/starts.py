@@ -4,6 +4,11 @@
 - ``isophotes``: blind, isophotes and profile decomposition as stage A at z = 0;
 - ``perturbed_truth``: the injected model moved at random (tests of the loop);
 - ``inout``: the fit of the previous z rescaled (:func:`rescale`), done by the caller.
+
+A fit can end in a local minimum that depends on its start (IMFIT on sources smaller than the
+PSF, started from the PSF-broadened moments). With :class:`MultiStart` a plane whose first fit
+is not good enough is fitted again from other starts (:func:`extra_starts`) and the fit with
+the lowest chi-squared is kept.
 """
 
 from __future__ import annotations
@@ -26,11 +31,14 @@ from cmod.synthetic.truth import sersic_i_e, sersic_total_flux
 
 __all__ = [
     "START_MODES",
+    "MultiStart",
     "Perturbation",
     "StartError",
     "StartMode",
     "complete",
     "concentration_to_n",
+    "extra_starts",
+    "half_light_radius",
     "isophote_start",
     "moments_start",
     "perturbed_truth",
@@ -74,6 +82,60 @@ class Perturbation:
             raise ValueError("perturbations must be >= 0")
         if self.r_e >= 1 or self.n >= 1:
             raise ValueError("relative perturbations of r_e and n must be < 1")
+
+
+@dataclass(frozen=True)
+class MultiStart:
+    """Extra starts of a plane whose first fit has ``chi2_nu > accept_chi2_nu``.
+
+    The extra starts keep the centre, magnitude, axis ratio and PA of the first start; their
+    R_e is the first start's with the PSF half-light radius subtracted in quadrature (the
+    moments measure the source convolved with the PSF), and n each of ``n``. With ``previous``
+    the fit of the previous plane, rescaled as ``inout``, is tried first. The extra starts stop
+    at the first fit with ``chi2_nu <= accept_chi2_nu``; the fit with the lowest chi-squared of
+    those made is kept.
+    """
+
+    enabled: bool = True
+    accept_chi2_nu: float = 1.2
+    """A fit with chi2_nu up to this value is kept without trying other starts (the sigma map
+    of stage C is the injected noise, so a good fit has chi2_nu close to 1)."""
+    n: tuple[float, ...] = (1.0, 4.0)
+    previous: bool = True
+    min_r_e: float = 0.5
+    """Smallest R_e (pixels) of an extra start."""
+
+    def __post_init__(self) -> None:
+        if self.accept_chi2_nu <= 0 or self.min_r_e <= 0 or any(n <= 0 for n in self.n):
+            raise ValueError("accept_chi2_nu, min_r_e and n must be > 0")
+
+
+def half_light_radius(image: FloatArray) -> float:
+    """Radius (pixels) around the peak holding half the flux of ``image`` (e.g. a PSF)."""
+    data = np.clip(np.asarray(image, dtype=np.float64), 0, None)
+    total = data.sum()
+    if not total > 0:
+        raise ValueError("the image has no positive flux")
+    y0, x0 = np.unravel_index(np.argmax(data), data.shape)
+    y, x = np.indices(data.shape)
+    radius = np.hypot(x - x0, y - y0).ravel()
+    order = np.argsort(radius)
+    cumulative = np.cumsum(data.ravel()[order]) / total
+    return float(np.interp(0.5, cumulative, radius[order]))
+
+
+def extra_starts(
+    first: SersicModel, psf_r50: float, multistart: MultiStart, zeropoint: float
+) -> list[tuple[str, SersicModel]]:
+    """(label, start) of the extra starts of ``first`` (see :class:`MultiStart`)."""
+    first = complete(first, zeropoint)
+    r_e = max(math.sqrt(max(first.r_e**2 - psf_r50**2, 0.0)), multistart.min_r_e)
+    starts = []
+    for n in multistart.n:
+        model = SersicModel(x=first.x, y=first.y, r_e=r_e, n=n, pa_deg=first.pa_deg,
+                            magnitude=first.magnitude, axis_ratio=first.axis_ratio)  # fmt: skip
+        starts.append((f"psf_n{n:g}", complete(model, zeropoint)))
+    return starts
 
 
 def complete(model: SersicModel, zeropoint: float) -> SersicModel:

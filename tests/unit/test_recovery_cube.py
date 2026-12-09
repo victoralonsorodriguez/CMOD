@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -130,3 +131,81 @@ def test_inout_starts_from_the_previous_fit_rescaled(
     with pytest.raises(ValueError, match="inout_first"):
         recover_cube(cube, truth, GRID, np.ones((1, 1)), "galfit", tmp_path,
                      start="inout", inout_first="inout")  # fmt: skip
+
+
+def test_half_light_radius_of_a_gaussian() -> None:
+    from cmod.recovery.starts import half_light_radius
+
+    y, x = np.mgrid[:41, :41] - 20.0
+    psf = np.exp(-0.5 * (x**2 + y**2) / 3.0**2)
+    # a circular Gaussian holds half its flux within sigma * sqrt(2 ln 2)
+    assert half_light_radius(psf) == pytest.approx(3.0 * math.sqrt(2 * math.log(2)), abs=0.15)
+
+
+def test_extra_starts_subtract_the_psf_from_the_start_size() -> None:
+    from cmod.recovery.starts import MultiStart, extra_starts
+
+    first = complete(SersicModel(x=31, y=31, r_e=5.0, n=0.5, pa_deg=20, magnitude=20.0,
+                                 axis_ratio=0.8), ZP)  # fmt: skip
+    starts = extra_starts(first, 3.0, MultiStart(n=(1.0, 4.0)), ZP)
+    assert [label for label, _ in starts] == ["psf_n1", "psf_n4"]
+    for (_, model), n in zip(starts, (1.0, 4.0), strict=True):
+        assert (model.r_e, model.n, model.magnitude) == pytest.approx((4.0, n, 20.0))
+        assert model.i_e is not None and model.i_e != first.i_e  # same flux, new profile
+    # a start smaller than the PSF gets the smallest R_e
+    (_, small), _ = extra_starts(replace(first, r_e=2.0), 3.0, MultiStart(min_r_e=0.5), ZP)
+    assert small.r_e == 0.5
+
+
+@pytest.fixture
+def trapped_refit(monkeypatch: pytest.MonkeyPatch) -> list[tuple[SersicModel, Path]]:
+    """Replace the program: a start with R_e > 4 px ends in a local minimum (chi2_nu 50),
+    a smaller one on the truth (chi2_nu 1); a start with n = 1 fails."""
+    calls: list[tuple[SersicModel, Path]] = []
+
+    def refit(image, sigma, start, grid, psf, program, workdir, mask=None, settings=None):  # type: ignore[no-untyped-def]
+        calls.append((start, workdir))
+        workdir.mkdir(parents=True, exist_ok=True)
+        if start.n == 1.0:
+            raise FitError("simulated failure")
+        chi2_nu = 50.0 if start.r_e > 4 else 1.0
+        model = replace(start, r_e=4.5 if chi2_nu > 1 else 2.0)
+        return FitResult(model=model, errors={}, chi2=chi2_nu * 100, chi2_nu=chi2_nu)
+
+    monkeypatch.setattr(recovery_cube, "refit", refit)
+    return calls
+
+
+def test_multistart_keeps_the_lowest_chi2(
+    tmp_path: Path, trapped_refit: list[tuple[SersicModel, Path]]
+) -> None:
+    from cmod.recovery.starts import MultiStart
+
+    cube, truth = _cube_and_truth()  # moments R_e of the blob: 4.8 px, extra starts 3.8 px
+    y, x = np.mgrid[:21, :21] - 10.0
+    psf = np.exp(-0.5 * (x**2 + y**2) / 2.5**2)  # half-light radius 3 px
+    df = recovery_frame(recover_cube(cube, truth, GRID, psf, "imfit", tmp_path,
+                                     multistart=MultiStart()))  # fmt: skip
+    assert (df["status"] == "ok").all() and (df["r_e"] == 2.0).all()
+    assert df.loc[0, "start_mode"].startswith("moments+psf_n")  # an extra start won
+    assert df.loc[0, "starts"].split()[0] == "moments:50"
+    # a failed attempt is listed, not fatal; the first good one stops the search
+    assert df.loc[0, "starts"] == "moments:50 psf_n1:failed psf_n4:1"
+    assert df.loc[1, "starts"] == "moments:50 previous:1"  # the previous plane's fit first
+    assert not any(tmp_path.iterdir())  # every attempt's directory is removed
+    # without multistart the first fit is kept
+    trapped_refit.clear()
+    df = recovery_frame(recover_cube(cube, truth, GRID, psf, "imfit", tmp_path / "one"))
+    assert (df["r_e"] == 4.5).all() and len(trapped_refit) == 3
+    assert df["starts"].tolist() == ["moments:50"] * 3
+
+
+def test_two_starts_with_the_same_chi2_and_different_sizes_are_flagged() -> None:
+    from cmod.recovery.cube import _degenerate
+
+    model = SersicModel(x=1, y=1, r_e=2.0, n=1.0, pa_deg=0, magnitude=20, axis_ratio=1)
+    best = FitResult(model=model, errors={}, chi2=100.0, chi2_nu=1.0)
+    same = FitResult(model=replace(model, r_e=3.0), errors={}, chi2=100.5, chi2_nu=1.005)
+    worse = FitResult(model=replace(model, r_e=3.0), errors={}, chi2=150.0, chi2_nu=1.5)
+    assert _degenerate(best, [("a", best), ("b", same)])
+    assert not _degenerate(best, [("a", best), ("b", worse), ("c", None)])

@@ -34,7 +34,8 @@ C_recovery/        stage C, refit of the synthetic cubes (cmod recover)
   config.yaml      resolved stage-C configuration
   manifest.json    the stage-B run it starts from, every task, the result files
   results/<galaxy>.parquet  one row per filter, program, z and realization: the truth
-                   columns intrinsic_* and true_*, the start start_*, the recovered
+                   columns intrinsic_* and true_*, the start start_* (start_mode: the start
+                   that won, starts: every attempt with its chi2_nu), the recovered
                    parameters with errors, status, reason, chi2_nu
   checkpoints/     each cube's table as soon as it ends; removed once results/ is
                    written, kept if the stage is interrupted (--resume)
