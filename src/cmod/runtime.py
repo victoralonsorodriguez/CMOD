@@ -43,9 +43,11 @@ __all__ = [
     "execute",
     "log_task_failure",
     "manifest_header",
+    "resumed_manifest",
     "run_logging",
     "task_logging",
     "utc_now",
+    "write_atomic",
 ]
 
 logger = logging.getLogger(__name__)
@@ -154,6 +156,32 @@ def manifest_header(
         "status": "running",
         "environment": environment(executables),
     }
+
+
+def resumed_manifest(
+    previous: Mapping[str, Any], header: Mapping[str, Any], kept: int, pending: int
+) -> dict[str, Any]:
+    """Content of the manifest of a resumed stage: the previous one, running again, with this
+    resumption (time, command, code commit, tasks kept and pending) added to ``resumed``."""
+    if header["git_commit"] != previous.get("git_commit"):
+        logger.warning("resuming with another code commit (%s, the stage started with %s)",
+                       header["git_commit"], previous.get("git_commit"))  # fmt: skip
+    resumed = {key: header[key] for key in ("command", "git_commit", "git_dirty")}
+    return {
+        **previous,
+        "status": "running",
+        "finished_utc": None,
+        "resumed": [*previous.get("resumed", []),
+                    {"utc": header["started_utc"], **resumed, "kept": kept, "pending": pending}],
+    }  # fmt: skip
+
+
+def write_atomic(path: Path, write: Callable[[Path], None]) -> None:
+    """``write(tmp)`` then rename ``tmp`` to ``path``: an interrupted write leaves no ``path``
+    (a finished task is recognised by its output when a stage is resumed)."""
+    tmp = path.with_name(f"{path.name}.part")
+    write(tmp)
+    tmp.replace(path)
 
 
 def _file_handler(path: Path, level: int) -> logging.FileHandler:

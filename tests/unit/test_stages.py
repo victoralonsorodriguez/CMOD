@@ -155,8 +155,6 @@ def test_run_resume_runs_only_the_missing_stages(
     assert main(["run", "--resume", str(run), "--set", "A_fit.workers=2"]) == EXIT_USAGE
     assert main(["run", "--resume", str(run), "--galaxies", "M84"]) == EXIT_USAGE
     assert main(["run", "--resume", str(run), "--workers", "2"]) == EXIT_OK
-    (run / "C_recovery" / "manifest.json").write_text(json.dumps({"status": "interrupted"}))
-    assert main(["run", "--resume", str(run)]) == EXIT_USAGE  # no resume of C yet
 
 
 def test_pipeline_file_sections_are_settings_or_stage_files(tmp_path: Path) -> None:
@@ -218,3 +216,30 @@ def test_run_shortcut_options_set_every_stage(tmp_path: Path) -> None:
     config = cli._pipeline_config(args)
     assert {config.A_fit.workers, config.B_synthetic.workers, config.C_recovery.workers} == {2}
     assert config.C_recovery.galaxies == ["M84"] and config.A_fit.max_frames == 5
+
+
+def test_stage_commands_take_the_run_section_and_their_own_of_a_pipeline_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "b.yaml").write_text("seed: 5\nworkers: 3\n")
+    pipeline = tmp_path / "p.yaml"
+    pipeline.write_text("stages: [A, B]\nrun: {name: m84, galaxies: [M84], workers: 6}\n"
+                        "A_fit: {max_frames: 4}\nB_synthetic: b.yaml\n")  # fmt: skip
+    stage_file = tmp_path / "later.yaml"  # a stage file on top
+    stage_file.write_text("realizations: 2\n")
+    a, b, c = (cli._stage_settings([pipeline], s) for s in ("A", "B", "C"))
+    assert a == [{"name": "m84", "galaxies": ["M84"], "workers": 6, "max_frames": 4}]
+    assert b == [{"name": "m84", "galaxies": ["M84"], "workers": 3, "seed": 5}]
+    assert c == [{"name": "m84", "galaxies": ["M84"], "workers": 6}]
+    config = cli._synthetic_config([pipeline, stage_file], [{"seed": 7}])
+    assert (config.name, config.workers, config.realizations, config.seed) == ("m84", 3, 2, 7)
+
+    # the command line: cmod fit / synthetic / recover with a pipeline file
+    assert main(["config", "--stage", "C", str(pipeline)]) == EXIT_OK
+    assert "workers: 6" in capsys.readouterr().out
+    assert main(["config", str(pipeline), "--workers", "1"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "max_frames: 4" in out and "workers: 1" in out
+    pipeline.write_text("run: {seed: 1}\n")  # a key of one stage in run
+    with pytest.raises(ConfigError):
+        cli._stage_settings([pipeline], "B")

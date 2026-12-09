@@ -209,6 +209,10 @@ def test_interrupted_run_keeps_the_checkpoints(
     assert manifest["status"] == "interrupted"
 
     # --resume: the finished cube is kept, the other runs, the results are written
+    # what a cube interrupted halfway leaves in its work directory
+    leftover = run_dir / "A_fit" / "work" / "M84" / "F150W" / "galfit" / "z0.05" / "fit.log"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_text("interrupted")
     monkeypatch.setattr(run_module, "run_task", real)
     report = resume(run_dir, workers=1)
     assert report.ok and report.run_dir == run_dir

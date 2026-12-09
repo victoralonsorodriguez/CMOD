@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -56,19 +56,24 @@ from cmod.runtime import (
     execute,
     log_task_failure,
     manifest_header,
+    resumed_manifest,
     run_logging,
     utc_now,
+    write_atomic,
 )
 from cmod.stages import (
     StageOutcome,
     StageReport,
+    clear_workdirs,
     crashed,
     executables,
     finish,
     input_dir,
+    kept_outcomes,
     outcome_logger,
     output_dir,
     prune_empty,
+    resumable,
     run_root,
     target_dir,
 )
@@ -77,7 +82,13 @@ from cmod.synthetic.build import build_cubes
 from cmod.synthetic.cube import cube_name, write_cube
 from cmod.synthetic.truth import MagnitudeLaw, OnLimit, RedshiftRange, TargetGrid, truth_table
 
-__all__ = ["RedshiftRangeConfig", "SyntheticConfig", "load_synthetic_config", "synthetic"]
+__all__ = [
+    "RedshiftRangeConfig",
+    "SyntheticConfig",
+    "load_synthetic_config",
+    "resume",
+    "synthetic",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +237,10 @@ class BuildTask:
         return f"B {self.galaxy} {self.filter} {self.program}"
 
 
+def _workdir(stage_dir: Path, task: BuildTask) -> Path:
+    return stage_dir / "work" / "models" / task.label.replace(" ", "_")
+
+
 def _build(
     task: BuildTask, on_progress: ProgressCallback | None, *, config: SyntheticConfig,
     stage_dir: Path,
@@ -239,14 +254,14 @@ def _build(
         cubes = build_cubes(
             rows, config.grid(task.filter), config.psf(task.filter), background, task.program,
             config.realizations, config.seed,
-            stage_dir / "work" / "models" / task.label.replace(" ", "_"),
+            _workdir(stage_dir, task),
             meta={"STAGE": "B"}, keep_workdirs=config.keep_workdirs,
         )  # fmt: skip
         planes = 0
         for realization, cube in enumerate(cubes):
             path = stage_dir / SYNTHETIC / cube_name(task.galaxy, task.filter, task.program,
                                                      realization)  # fmt: skip
-            write_cube(path, cube, config.extensions)
+            write_atomic(path, partial(write_cube, cube=cube, extensions=config.extensions))
             planes = cube.n_planes
             if on_progress is not None:
                 on_progress(realization + 1, config.realizations, 0.0)
@@ -267,6 +282,14 @@ def _stage_a(stage_a_dir: Path) -> tuple[RunConfig, dict[str, Path]]:
     if not tables:
         raise ConfigError(f"{results} has no results tables")
     return load_config([stage_a_dir / "config.yaml"]), tables
+
+
+def _galaxies(config: SyntheticConfig, tables: dict[str, Path], a_dir: Path) -> list[str]:
+    galaxies = list(tables) if config.galaxies == "all" else config.galaxies
+    missing = sorted(set(galaxies) - set(tables))
+    if missing:
+        raise ConfigError(f"no stage-A results for {missing} in {a_dir}")
+    return galaxies
 
 
 def synthetic(
@@ -290,10 +313,7 @@ def synthetic(
     """
     a_dir = input_dir(source, "A")
     stage_a_config, tables = _stage_a(a_dir)
-    galaxies = list(tables) if config.galaxies == "all" else config.galaxies
-    missing = sorted(set(galaxies) - set(tables))
-    if missing:
-        raise ConfigError(f"no stage-A results for {missing} in {a_dir}")
+    galaxies = _galaxies(config, tables, a_dir)
     run_dir = target_dir(run_root(a_dir), "B", config.name, config.runs_dir, new_run, now)
     b_dir = output_dir(run_dir, "B")
     b_dir.mkdir()
@@ -301,6 +321,47 @@ def synthetic(
     with run_logging(run_dir):
         return _synthetic(a_dir, stage_a_config, tables, galaxies, config, run_dir, argv,
                           progress)  # fmt: skip
+
+
+def resume(
+    run_dir: Path,
+    argv: Sequence[str] | None = None,
+    progress: RunProgress | None = None,
+    workers: int | None = None,
+) -> StageReport:
+    """Finish an interrupted stage B in its own directory.
+
+    The configuration is the run's ``B_synthetic/config.yaml`` (``workers`` may change). Tasks
+    with all their cubes in ``synthetic/`` are kept; the others run again (a task's cubes are
+    the same every time: their seeds come from the configuration). The truth tables are
+    rebuilt from the same stage-A results.
+
+    Raises:
+        ConfigError: if ``run_dir`` has no unfinished stage B, or the stage-A results it
+            started from changed.
+    """
+    b_dir, previous = resumable(run_dir, "B")
+    overrides = [{"workers": workers}] if workers is not None else []
+    config = load_synthetic_config([b_dir / "config.yaml"], overrides)
+    recorded = previous.get("stage_a", {})
+    a_dir = Path(recorded["run"]) if "run" in recorded else input_dir(run_root(b_dir), "A")
+    stage_a_config, tables = _stage_a(a_dir)
+    galaxies = _galaxies(config, tables, a_dir)
+    for galaxy, entry in recorded.get("results", {}).items():
+        if galaxy in tables and md5sum(tables[galaxy]) != entry["md5"]:
+            raise ConfigError(f"the stage-A results of {galaxy} changed since stage B started "
+                              f"({tables[galaxy]})")  # fmt: skip
+    with run_logging(run_root(b_dir)):
+        return _synthetic(a_dir, stage_a_config, tables, galaxies, config, run_root(b_dir),
+                          argv, progress, previous=previous)  # fmt: skip
+
+
+def _built(task: BuildTask, b_dir: Path) -> bool:
+    """Whether every cube of ``task`` is in ``synthetic/`` (written atomically)."""
+    return all(
+        (b_dir / SYNTHETIC / cube_name(task.galaxy, task.filter, task.program, r)).is_file()
+        for r in range(task.frames)
+    )
 
 
 def _synthetic(
@@ -312,19 +373,21 @@ def _synthetic(
     run_dir: Path,
     argv: Sequence[str] | None,
     progress: RunProgress | None,
+    previous: dict[str, Any] | None = None,
 ) -> StageReport:
     b_dir = output_dir(run_dir, "B")
     a_manifest = a_dir / "manifest.json"
+    header = manifest_header(argv, executables(config.programs))
     manifest = Manifest(b_dir / "manifest.json", {
-        **manifest_header(argv, executables(config.programs)),
+        **header,
         "stage_a": {
             "run": str(a_dir),
             "manifest_md5": md5sum(a_manifest) if a_manifest.is_file() else None,
             "results": {g: {"path": str(tables[g]), "md5": md5sum(tables[g])} for g in galaxies},
         },
         "tasks": [],
-    })  # fmt: skip
-    (b_dir / SYNTHETIC).mkdir()
+    } if previous is None else {**previous, "status": "running", "finished_utc": None})  # fmt: skip
+    (b_dir / SYNTHETIC).mkdir(exist_ok=True)
     targets: dict[str, dict[str, object]] = {}
 
     # B.1: truth tables
@@ -344,7 +407,7 @@ def _synthetic(
             if filter_name not in targets:
                 targets[filter_name] = _target_record(config, filter_name)
                 fits.writeto(b_dir / SYNTHETIC / f"psf_{filter_name}.fits",
-                             config.psf(filter_name))  # fmt: skip
+                             config.psf(filter_name), overwrite=True)  # fmt: skip
         grids = {f: config.grid(f) for f in filters}
         truth = truth_table(stage_a, config.redshift_selection(), grids, z_local,
                             stage_a_zeropoint=stage_a_config.zeropoint, law=config.magnitude_law,
@@ -370,9 +433,19 @@ def _synthetic(
     manifest.update(targets=targets)
 
     outcomes: list[StageOutcome] = []
+    pending = tasks
+    if previous is not None:  # keep the tasks with all their cubes
+        done = {task.label for task in tasks if _built(task, b_dir)}
+        pending = [task for task in tasks if task.label not in done]
+        outcomes = kept_outcomes(previous, done)
+        clear_workdirs([_workdir(b_dir, task) for task in pending])
+        manifest.content = resumed_manifest(manifest.content, header, len(done), len(pending))
+        manifest.update(tasks=[asdict(o) for o in outcomes])
+        logger.info("resuming stage B of %s: %d tasks done, %d to run", run_dir, len(done),
+                    len(pending))  # fmt: skip
     on_done = outcome_logger(outcomes, manifest, progress, len(tasks))
     try:
-        execute(tasks, partial(_build, config=config, stage_dir=b_dir), config.workers,
+        execute(pending, partial(_build, config=config, stage_dir=b_dir), config.workers,
                 on_done, progress, on_crash=crashed)  # fmt: skip
     except BaseException:
         manifest.update(status="interrupted", finished_utc=utc_now())

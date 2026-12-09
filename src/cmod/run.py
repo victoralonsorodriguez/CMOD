@@ -25,7 +25,6 @@ unexpected error) is recorded in the manifest and the run goes on.
 
 from __future__ import annotations
 
-import json
 import logging
 import shutil
 import time
@@ -40,7 +39,7 @@ import pandas as pd
 from astropy.io import fits
 
 from cmod import catalogs
-from cmod.config import ConfigError, Program, PsfFile, RunConfig, dump_config, load_config
+from cmod.config import Program, PsfFile, RunConfig, dump_config, load_config
 from cmod.cosmology import kpc_per_arcsec, scale_redshift
 from cmod.cubes import CubeFile, find_cubes
 from cmod.pipeline import FrameCallback, run_cube
@@ -55,10 +54,12 @@ from cmod.runtime import (
     execute,
     log_task_failure,
     manifest_header,
+    resumed_manifest,
     run_logging,
     utc_now,
+    write_atomic,
 )
-from cmod.stages import FINISHED, input_dir, output_dir, run_root
+from cmod.stages import clear_workdirs, input_dir, output_dir, resumable, run_root
 
 __all__ = ["CubeOutcome", "CubeTask", "RunReport", "plan_tasks", "resume", "run", "run_task"]
 
@@ -170,7 +171,7 @@ def run_task(
             _local_scale(config, task.cube.galaxy),
         )
         task.table.parent.mkdir(parents=True, exist_ok=True)
-        table.to_parquet(task.table, index=False)
+        write_atomic(task.table, lambda tmp: table.to_parquet(tmp, index=False))
     except Exception as exc:  # one bad cube must not stop the others
         log_task_failure(logger, task.label, exc, task.log)
         return CubeOutcome(
@@ -281,15 +282,9 @@ def resume(
         ConfigError: if ``run_dir`` is not a stage-A run or its stage A already finished.
         CubeSearchError: if the cubes of the run are no longer found.
     """
-    stage_dir = input_dir(run_dir, "A")
-    config_path = stage_dir / "config.yaml"
-    manifest_path = stage_dir / "manifest.json"
-    previous: dict[str, Any] = (
-        json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
-    )
-    if previous.get("status") in FINISHED:
-        raise ConfigError(f"stage A of {run_dir} already finished ({previous['status']})")
-    config = load_config([config_path], [{"workers": workers}] if workers is not None else [])
+    stage_dir, previous = resumable(run_dir, "A")
+    config = load_config([stage_dir / "config.yaml"],
+                         [{"workers": workers}] if workers is not None else [])  # fmt: skip
     cubes = find_cubes(config.raw_dir, config.galaxies, config.filters)
     with run_logging(run_root(stage_dir)):
         return _run(config, cubes, stage_dir, argv, progress, previous=previous)
@@ -324,16 +319,9 @@ def _run(
             for c in previous.get("cubes", [])
             if f"{c['galaxy']} {c['filter']} {c['program']}" in done
         ]
-        content = {**previous, "status": "running", "finished_utc": None}
-        content["resumed"] = [*previous.get("resumed", []), {
-            "utc": header["started_utc"], "command": header["command"],
-            "git_commit": header["git_commit"], "git_dirty": header["git_dirty"],
-            "kept": len(tasks) - len(pending), "pending": len(pending),
-        }]  # fmt: skip
+        clear_workdirs([task.workdir for task in pending])
+        content = resumed_manifest(previous, header, len(tasks) - len(pending), len(pending))
         content["cubes"] = [asdict(o) for o in outcomes]
-        if header["git_commit"] != previous.get("git_commit"):
-            logger.warning("resuming with another code commit (%s, the run started with %s)",
-                           header["git_commit"], previous.get("git_commit"))  # fmt: skip
         logger.info("resuming %s: %d cubes done, %d to run", run_dir, len(tasks) - len(pending),
                     len(pending))  # fmt: skip
     manifest = Manifest(stage_dir / "manifest.json", content)

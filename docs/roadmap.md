@@ -3,9 +3,6 @@
 Features agreed or proposed that are not implemented yet. Physics changes go to
 `physics_backlog.md` instead.
 
-- **Resume of stages B and C.** `cmod fit --resume` finishes an interrupted stage A (done);
-  an interrupted `B_synthetic/` or `C_recovery/` has to be written again. Resume them from
-  their synthetic cubes and checkpoints the same way.
 - **`cmod plot RUN_DIR`.** Reproduce the 2025 figures from `results/` (the plot labels and
   system titles are already in `cmod/data/filters.yaml`).
 - **The stacked MUSE PSF as a named option** instead of a path (`--set psf.path=...` today).

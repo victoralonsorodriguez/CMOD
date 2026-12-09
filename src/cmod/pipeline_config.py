@@ -13,6 +13,9 @@ settings of that stage (the same as a file of ``cmod fit``, ``cmod synthetic`` o
 
 A missing section means the defaults of that stage. Several files are layered in order, then
 the overrides (``--set A_fit.ellipse.sma=40`` or ``run.workers=4``).
+
+The command of one stage (``cmod fit``, ``cmod synthetic``, ``cmod recover``) takes pipeline
+files too: it uses their ``run`` section and its own section (:func:`stage_settings`).
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ from cmod.recover_run import RecoverConfig
 from cmod.stages import STAGE_DIRS, STAGES, Stage
 from cmod.synthetic_run import SyntheticConfig
 
-__all__ = ["PipelineConfig", "RunSection", "load_pipeline_config"]
+__all__ = ["PipelineConfig", "RunSection", "load_pipeline_config", "stage_settings"]
 
 
 class RunSection(BaseModel):
@@ -87,6 +90,33 @@ def _read_pipeline(path: Path) -> dict[str, Any]:
     return data
 
 
+PIPELINE_KEYS = frozenset({"stages", "run", *STAGE_DIRS.values()})
+"""Top-level keys of a pipeline file (a stage file has none of them)."""
+
+
+def _shared(data: dict[str, Any]) -> dict[str, Any]:
+    """The settings of the ``run`` section of ``data`` (removed from it), validated."""
+    shared = load_model(RunSection, (), [data.pop("run", None) or {}])
+    return shared.model_dump(mode="json", exclude_none=True)
+
+
+def stage_settings(paths: Sequence[Path], stage: Stage) -> list[dict[str, Any]]:
+    """The settings of ``stage`` in each file, in order: a stage file as it is, a pipeline
+    file as its ``run`` section with its ``stage`` section over it (``stages`` is ignored).
+
+    Raises:
+        ConfigError: if a file cannot be read or its ``run`` section is not valid.
+    """
+    layers = []
+    for path in paths:
+        data = read_yaml(path)
+        if PIPELINE_KEYS & set(data):
+            data = _read_pipeline(path)
+            data = merge_settings(_shared(data), data.get(STAGE_DIRS[stage]) or {})
+        layers.append(data)
+    return layers
+
+
 def load_pipeline_config(
     paths: Sequence[Path] = (),
     overrides: Sequence[Mapping[str, Any]] = (),
@@ -108,8 +138,7 @@ def load_pipeline_config(
         data = merge_settings(data, layer)
     if resume and STAGE_DIRS["A"] in data:
         raise ConfigError(f"--resume uses the run's own stage A: no {STAGE_DIRS['A']} section")
-    shared = load_model(RunSection, (), [data.pop("run", None) or {}])
-    common = shared.model_dump(mode="json", exclude_none=True)
+    common = _shared(data)
     for stage, name in STAGE_DIRS.items():
         if not (resume and stage == "A"):
             data[name] = merge_settings(common, data.get(name) or {})

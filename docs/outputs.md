@@ -16,7 +16,7 @@ A_fit/             stage A, Sérsic fits of the MUSE cubes (cmod fit)
                    final tables, one per galaxy
   checkpoints/<galaxy>_<filter>_<program>.parquet
                    each cube's table as soon as it ends; removed once results/ is
-                   written, kept if the run is interrupted (cmod fit --resume)
+                   written, kept if the run is interrupted (--resume)
   work/<galaxy>/<filter>/<program>/
                    PSF and the input/output files of every failed fit (of every fit with
                    keep_workdirs: true), one folder per frame (z0.05/, ...)
@@ -36,6 +36,8 @@ C_recovery/        stage C, refit of the synthetic cubes (cmod recover)
   results/<galaxy>.parquet  one row per filter, program, z and realization: the truth
                    columns intrinsic_* and true_*, the start start_*, the recovered
                    parameters with errors, status, reason, chi2_nu
+  checkpoints/     each cube's table as soon as it ends; removed once results/ is
+                   written, kept if the stage is interrupted (--resume)
   figures/         intrinsic / injected / recovered curves (scripts/plot_injection.py)
   logs/, work/     one log per synthetic cube; fit directories of failed fits
 ```

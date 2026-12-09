@@ -55,7 +55,7 @@ One command per stage, each with its own settings (defaults, then the YAML files
 `cmod synthetic RUN [CONFIG.yaml ...]` (stage B) and `cmod recover RUN [CONFIG.yaml ...]`
 (stage C) into that run, and `cmod run PIPELINE.yaml` for the stages of a pipeline file
 (`configs/pipeline/`: a `run` section shared by every stage, one section per stage) into one
-run. Each run
+run; the command of one stage takes pipeline files too (`run` and its own section). Each run
 `runs/<YYYYmmdd_HHMMSS>_<name>/` has a run log and one folder per stage:
 
 ```
@@ -73,6 +73,9 @@ C_recovery/              stage C: results/, figures/, logs/, work/, manifest, co
 ```
 
 `--new-run` writes stage B or C into a new run instead (e.g. another refit of the same cubes).
+`--resume` finishes an interrupted stage in place with its own configuration (`cmod fit
+--resume RUN`, `cmod synthetic RUN --resume`, `cmod recover RUN --resume`, `cmod run --resume
+RUN`).
 
 `configs/defaults/{A_fit,B_synthetic,C_recovery}.yaml` are generated (`cmod config --defaults
 --stage S`); run files in `configs/A_fit/`, `configs/B_synthetic/`, `configs/C_recovery/` and

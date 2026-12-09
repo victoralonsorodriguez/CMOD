@@ -29,7 +29,7 @@ import logging
 import shutil
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -54,20 +54,25 @@ from cmod.runtime import (
     execute,
     log_task_failure,
     manifest_header,
+    resumed_manifest,
     run_logging,
     utc_now,
+    write_atomic,
 )
 from cmod.stages import (
     FINISHED,
     StageOutcome,
     StageReport,
+    clear_workdirs,
     crashed,
     executables,
     finish,
     input_dir,
+    kept_outcomes,
     outcome_logger,
     output_dir,
     prune_empty,
+    resumable,
     run_root,
     target_dir,
 )
@@ -75,7 +80,7 @@ from cmod.synthetic.cube import SyntheticCube, read_cube
 from cmod.synthetic.truth import TargetGrid, select_redshifts
 from cmod.synthetic_run import SYNTHETIC, TRUTH, RedshiftRangeConfig
 
-__all__ = ["RecoverConfig", "load_recover_config", "recover"]
+__all__ = ["RecoverConfig", "load_recover_config", "recover", "resume"]
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +190,7 @@ def _recover(
         )  # fmt: skip
         table = recovery_frame(rows)
         task.table.parent.mkdir(parents=True, exist_ok=True)
-        table.to_parquet(task.table, index=False)
+        write_atomic(task.table, lambda tmp: table.to_parquet(tmp, index=False))
     except Exception as exc:  # one bad cube must not stop the others
         log_task_failure(logger, task.label, exc, task.log)
         return StageOutcome(task.label, "failed", 0, 0, time.perf_counter() - t0,
@@ -295,6 +300,36 @@ def recover(
         return _recover_all(b_dir, b_manifest, tasks, config, run_dir, argv, progress)
 
 
+def resume(
+    run_dir: Path,
+    argv: Sequence[str] | None = None,
+    progress: RunProgress | None = None,
+    workers: int | None = None,
+) -> StageReport:
+    """Finish an interrupted stage C in its own directory.
+
+    The configuration is the run's ``C_recovery/config.yaml`` (``workers`` may change). Cubes
+    whose table is in ``C_recovery/checkpoints/`` are kept; the others (not started,
+    interrupted or failed) are refitted again from their first plane.
+
+    Raises:
+        ConfigError: if ``run_dir`` has no unfinished stage C, or the stage B it started from
+            changed.
+    """
+    c_dir, previous = resumable(run_dir, "C")
+    overrides = [{"workers": workers}] if workers is not None else []
+    config = load_recover_config([c_dir / "config.yaml"], overrides)
+    recorded = previous.get("stage_b", {})
+    b_dir = Path(recorded["run"]) if "run" in recorded else input_dir(run_root(c_dir), "B")
+    b_manifest = _stage_b(b_dir)
+    if recorded and md5sum(b_dir / "manifest.json") != recorded["manifest_md5"]:
+        raise ConfigError(f"stage B of {b_dir} changed since stage C started")
+    tasks = plan_tasks(select_cubes(b_dir, config), b_dir, c_dir)
+    with run_logging(run_root(c_dir)):
+        return _recover_all(b_dir, b_manifest, tasks, config, run_root(c_dir), argv, progress,
+                            previous=previous)  # fmt: skip
+
+
 def _recover_all(
     b_dir: Path,
     b_manifest: dict[str, Any],
@@ -303,24 +338,38 @@ def _recover_all(
     run_dir: Path,
     argv: Sequence[str] | None,
     progress: RunProgress | None,
+    previous: dict[str, Any] | None = None,
 ) -> StageReport:
     c_dir = output_dir(run_dir, "C")
     programs = sorted({task.program for task in tasks})
-    manifest = Manifest(c_dir / "manifest.json", {
-        **manifest_header(argv, executables(programs)),
-        "stage_b": {
-            "run": str(b_dir),
-            "manifest_md5": md5sum(b_dir / "manifest.json"),
-            "git_commit": b_manifest.get("git_commit"),
-        },
-        "tasks": [],
-        "results": [],
-    })  # fmt: skip
-    announce_stage(progress, "C", f"refit of the synthetic cubes ({len(tasks)} tasks)")
+    header = manifest_header(argv, executables(programs))
     outcomes: list[StageOutcome] = []
+    pending = tasks
+    if previous is None:
+        content: dict[str, Any] = {
+            **header,
+            "stage_b": {
+                "run": str(b_dir),
+                "manifest_md5": md5sum(b_dir / "manifest.json"),
+                "git_commit": b_manifest.get("git_commit"),
+            },
+            "tasks": [],
+            "results": [],
+        }
+    else:  # resume: keep the cubes with a checkpoint
+        done = {task.label for task in tasks if task.table.is_file()}
+        pending = [task for task in tasks if task.label not in done]
+        outcomes = kept_outcomes(previous, done)
+        clear_workdirs([task.workdir for task in pending])
+        content = resumed_manifest(previous, header, len(done), len(pending))
+        content["tasks"] = [asdict(o) for o in outcomes]
+        logger.info("resuming stage C of %s: %d tasks done, %d to run", run_dir, len(done),
+                    len(pending))  # fmt: skip
+    manifest = Manifest(c_dir / "manifest.json", content)
+    announce_stage(progress, "C", f"refit of the synthetic cubes ({len(pending)} tasks)")
     on_done = outcome_logger(outcomes, manifest, progress, len(tasks))
     try:
-        execute(tasks, partial(_recover, config=config), config.workers, on_done, progress,
+        execute(pending, partial(_recover, config=config), config.workers, on_done, progress,
                 on_crash=crashed)  # fmt: skip
     except BaseException:
         manifest.update(status="interrupted", finished_utc=utc_now())

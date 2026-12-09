@@ -95,21 +95,28 @@ the unfinished cubes. A cube that was running in two such deaths is run once mor
 its process dies again it is recorded as failed (`WorkerDied`) and the run goes on. Stages B
 and C do the same.
 
-An interrupted run (Ctrl-C, a crash, the machine going to sleep) is finished in place with
+An interrupted stage (Ctrl-C, a crash, the machine going to sleep) is finished in place with
+`--resume`, the same way for the three stages:
 
 ```bash
-uv run cmod fit --resume runs/<run> [--workers N]
-uv run cmod run --resume runs/<run> [PIPELINE.yaml ...] [--workers N]
+uv run cmod fit --resume runs/<run> [--workers N]          # stage A
+uv run cmod synthetic runs/<run> --resume [--workers N]    # stage B
+uv run cmod recover runs/<run> --resume [--workers N]      # stage C
+uv run cmod run --resume runs/<run> [PIPELINE.yaml ...] [--workers N]   # whatever is missing
 ```
 
-It uses the run's own `A_fit/config.yaml` (only `--workers` may change), keeps every cube whose
-table is in `A_fit/checkpoints/` and runs the others again from their first frame (a cube
-interrupted halfway restarts). The manifest keeps the earlier outcomes and lists every
-resumption with its command and code commit (a warning if the commit changed). A finished
-stage A is left as it is. With `cmod run`, stages B and C that finished are skipped and the
-missing ones run with the settings of the pipeline files (stage A keeps the run's own: an
-`A_fit` section is an error and `run` applies to B and C); an interrupted `B_synthetic/` or `C_recovery/` cannot
-be resumed yet.
+A stage that started keeps its own `config.yaml` (only `--workers` may change) and the tasks it
+finished; the others run again from the start (a task interrupted halfway restarts). A task is
+finished when its output is there: its table in `checkpoints/` (A and C) or all its cubes in
+`synthetic/` (B; the same seeds give the same cubes). Outputs are written under a temporary
+name and renamed, so an interrupted write never looks finished. The manifest keeps the earlier
+outcomes and lists every resumption with its command and code commit (a warning if the commit
+changed). Stage B checks that the stage-A results have not changed since it started (md5), and
+stage C that stage B has not. A finished stage is left as it is.
+
+With `cmod run --resume`, finished stages are skipped, interrupted ones resume with their own
+settings and stages not started yet run with the settings of the pipeline files (stage A is
+never new: an `A_fit` section is an error and `run` applies to B and C).
 
 ## A whole pipeline: `cmod run`
 
@@ -142,13 +149,25 @@ select `all` by default, i.e. whatever the previous stage made. Every section is
 before anything runs; a missing section means the defaults of that stage. The stages stay
 independent: each writes its own folder and `config.yaml` in the run.
 
+The command of one stage takes pipeline files too, besides stage files: it uses their `run`
+section with its own section over it (`stages` and the other sections are ignored). So one
+file serves the whole pipeline and each stage on its own:
+
+```bash
+uv run cmod synthetic runs/<run> configs/pipeline/m84_default.yaml   # run + B_synthetic
+uv run cmod config --stage C configs/pipeline/m84_default.yaml       # what stage C would use
+```
+
+There `--set` keys have no section (`--set seed=1`), as with stage files.
+
 ## Configuration
 
 Settings are layered, each layer overriding the previous one:
 
 1. the defaults (`cmod.config.RunConfig`; they reproduce the 2025 runs except `centre` and
    `peak_smoothing`, which are `chained` and `null` in 2025);
-2. the YAML files given on the command line, in order;
+2. the YAML files given on the command line, in order (stage files, or pipeline files: their
+   `run` section, then the section of the stage);
 3. `--set KEY=VALUE` options (dotted keys for nested settings, values read as YAML);
 4. the shortcut options (`--name`, `--galaxies`, `--filters`, `--programs`, `--max-frames`,
    `--centre`, `--workers`, `--raw-dir`, `--runs-dir`, `--csv`, `--keep-workdirs`).

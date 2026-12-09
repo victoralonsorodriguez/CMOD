@@ -14,7 +14,9 @@ default into that same run.
 
 from __future__ import annotations
 
+import json
 import logging
+import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -31,8 +33,11 @@ __all__ = [
     "Stage",
     "StageOutcome",
     "StageReport",
+    "clear_workdirs",
     "input_dir",
+    "kept_outcomes",
     "output_dir",
+    "resumable",
     "run_root",
     "target_dir",
 ]
@@ -68,6 +73,20 @@ def input_dir(path: Path, stage: Stage) -> Path:
     if _is_stage_dir(path / name):
         return path / name
     raise ConfigError(f"{path} has no stage {stage} ({STAGE_DIRS[stage]}/config.yaml)")
+
+
+def resumable(run_dir: Path, stage: Stage) -> tuple[Path, dict[str, Any]]:
+    """Directory and manifest (empty if none was written) of a stage to resume in ``run_dir``.
+
+    Raises:
+        ConfigError: if ``run_dir`` has no such stage or it already finished.
+    """
+    stage_dir = input_dir(run_dir, stage)
+    path = stage_dir / "manifest.json"
+    previous: dict[str, Any] = json.loads(path.read_text()) if path.is_file() else {}
+    if previous.get("status") in FINISHED:
+        raise ConfigError(f"stage {stage} of {run_dir} already finished ({previous['status']})")
+    return stage_dir, previous
 
 
 def run_root(stage_dir: Path) -> Path:
@@ -156,6 +175,18 @@ def finish(
 def crashed(task: Any, message: str) -> StageOutcome:
     """Outcome of a task that kept killing its worker process."""
     return StageOutcome(task.label, "failed", 0, 0, 0.0, f"WorkerDied: {message}")
+
+
+def kept_outcomes(previous: dict[str, Any], done: set[str]) -> list[StageOutcome]:
+    """Outcomes in a previous manifest of the tasks that are ``done``."""
+    return [StageOutcome(**t) for t in previous.get("tasks", []) if t["label"] in done]
+
+
+def clear_workdirs(workdirs: Sequence[Path]) -> None:
+    """Remove what an interrupted attempt left in the work directories of the tasks that run
+    again on resume (a task starts in an empty one)."""
+    for workdir in workdirs:
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 def prune_empty(directory: Path) -> None:
