@@ -105,15 +105,36 @@ def test_unreliable_frames_are_kept_with_their_reason() -> None:
     table = truth_table(stage_a, [0.5, 1.0, 1.5, 2.0], GRID, Z_LOCAL).set_index("z")
     assert table.loc[0.5, "reason"] == "stage-A fit failed"
     assert table.loc[1.0, "reason"] == "stage-A parameters flagged as suspect: n"
-    assert table.loc[1.5, "reason"].startswith("stage-A n = 6 on its limit")
-    assert list(table["status"]) == ["skipped", "skipped", "skipped", "ok"]
+    # on a limit: injected by default, with a note
+    assert table.loc[1.5, "on_limit"].startswith("stage-A n = 6 on its limit")
+    assert table.loc[1.5, "reason"] == "" and table.loc[1.5, "true_i_e"] > 0
+    assert list(table["status"]) == ["skipped", "skipped", "ok", "ok"]
+    assert list(table["on_limit"] != "") == [False, False, True, False]
     assert math.isnan(table.loc[1.0, "true_i_e"])  # nothing to render
+    skip = truth_table(stage_a, [1.5, 2.0], GRID, Z_LOCAL, on_limit="skip").set_index("z")
+    assert skip.loc[1.5, "status"] == "skipped"
+    assert skip.loc[1.5, "reason"].startswith("stage-A n = 6 on its limit")
+    with pytest.raises(ValueError, match="on_limit"):
+        truth_table(stage_a, [2.0], GRID, Z_LOCAL, on_limit="drop")  # type: ignore[arg-type]
+
+
+def test_every_filter_can_have_its_own_grid() -> None:
+    stage_a = pd.concat([_stage_a(), _stage_a().assign(filter="EucVISab")], ignore_index=True)
+    euclid = TargetGrid(0.1, 23.9, 101)
+    table = truth_table(stage_a, [1.0], {"F444W": GRID, "EucVISab": euclid}, Z_LOCAL)
+    by_filter = table.set_index("filter")
+    assert by_filter.loc["EucVISab", "pixel_scale"] == 0.1
+    assert by_filter.loc["F444W", "pixel_scale"] == GRID.pixel_scale
+    ratio = by_filter.loc["F444W", "true_r_e"] / by_filter.loc["EucVISab", "true_r_e"]
+    assert ratio == pytest.approx(0.1 / GRID.pixel_scale)
+    with pytest.raises(ValueError, match="no target grid"):
+        truth_table(stage_a, [1.0], {"F444W": GRID}, Z_LOCAL)
 
 
 def test_imfit_limits_are_checked_on_the_ellipticity() -> None:
     stage_a = _stage_a("imfit", at={1.0: {"ellipticity": 0.95, "axis_ratio": 0.05}})
     (row,) = truth_table(stage_a, [1.0], GRID, Z_LOCAL).to_dict("records")
-    assert row["reason"].startswith("stage-A ellipticity = 0.95 on its limit")
+    assert row["on_limit"].startswith("stage-A ellipticity = 0.95 on its limit")
 
 
 def test_select_redshifts() -> None:

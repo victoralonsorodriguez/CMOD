@@ -15,9 +15,12 @@ moved to the frame's redshift on a target grid:
   ``truncated`` flags the planes that lose more than 1 %;
 - total magnitude shifted by the magnitude law (:func:`magnitude_shift`).
 
-Frames that should not be injected (failed or suspect stage-A fit, a parameter on a limit of
-the stage-A fit) stay in the table with ``status = "skipped"`` and a ``reason``. All the
-provisional choices are listed in ``docs/physics_backlog.md``.
+Frames that cannot be injected (failed or suspect stage-A fit) stay in the table with
+``status = "skipped"`` and a ``reason``. A stage-A parameter on a limit of the fit is noted in
+``on_limit``; the frame is injected (``on_limit="inject"``, default: the Sérsic model is still
+valid, but the value was set by the constraint, not by the data) or skipped (``"skip"``). The
+target grid can differ per filter (:func:`truth_table`). All the provisional choices are
+listed in ``docs/physics_backlog.md``.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ __all__ = [
     "TRUTH_COLUMNS",
     "Limits",
     "MagnitudeLaw",
+    "OnLimit",
     "RedshiftRange",
     "RedshiftSelection",
     "TargetGrid",
@@ -53,6 +57,9 @@ __all__ = [
 MagnitudeLaw = Literal["cosmological", "none"]
 """How the total magnitude changes with z (``none``: size only)."""
 
+OnLimit = Literal["inject", "skip"]
+"""What to do with a frame whose stage-A fit has a parameter on a limit."""
+
 Limits = Mapping[str, tuple[float, float]]
 """Absolute ``(low, high)`` range of each fitted parameter (results column names)."""
 
@@ -63,7 +70,7 @@ Z_DECIMALS = 2
 """Frame redshifts are ``round(k * CDELT3, 2)`` (:func:`cmod.frames.frame_redshifts`)."""
 
 TRUTH_COLUMNS = (
-    "galaxy", "filter", "program", "z", "status", "reason",
+    "galaxy", "filter", "program", "z", "status", "reason", "on_limit",
     "intrinsic_r_e", "intrinsic_r_e_arcsec", "intrinsic_r_e_kpc", "intrinsic_n",
     "intrinsic_axis_ratio", "intrinsic_pa_deg", "intrinsic_magnitude",
     "z_scale", "kpc_per_arcsec", "pixel_scale", "zeropoint", "magnitude_shift",
@@ -230,19 +237,27 @@ def stage_a_limits(program: str) -> dict[str, tuple[float, float]]:
 
 
 def _skip_reason(row: Mapping[str, object], limits: Limits) -> str | None:
+    """Why the frame cannot be injected (failed, suspect or non-finite stage-A fit)."""
     if row["status"] != "ok":
         return "stage-A fit failed"
     suspect = str(row.get("suspect") or "")
     if suspect:
         return f"stage-A parameters flagged as suspect: {suspect}"
+    for name in limits:
+        if not math.isfinite(float(row[name])):  # type: ignore[arg-type]
+            return f"stage-A {name} is not finite"
+    return None
+
+
+def _limit_note(row: Mapping[str, object], limits: Limits) -> str:
+    """The stage-A parameters on a limit of the fit (``""`` if none)."""
+    notes = []
     for name, (low, high) in limits.items():
         value = float(row[name])  # type: ignore[arg-type]
-        if not math.isfinite(value):
-            return f"stage-A {name} is not finite"
         tolerance = 1e-4 * (high - low)
         if value <= low + tolerance or value >= high - tolerance:
-            return f"stage-A {name} = {value:g} on its limit [{low:g}, {high:g}]"
-    return None
+            notes.append(f"stage-A {name} = {value:g} on its limit [{low:g}, {high:g}]")
+    return "; ".join(notes)
 
 
 def _intrinsic_magnitude(row: Mapping[str, object], zeropoint: float) -> float:
@@ -259,13 +274,14 @@ def _intrinsic_magnitude(row: Mapping[str, object], zeropoint: float) -> float:
 def truth_table(
     stage_a: pd.DataFrame,
     redshifts: RedshiftSelection,
-    grid: TargetGrid,
+    grid: TargetGrid | Mapping[str, TargetGrid],
     z_local: float,
     *,
     stage_a_zeropoint: float = 25.0,
     law: MagnitudeLaw = "cosmological",
     cosmology: Cosmology = DEFAULT_COSMOLOGY,
     limits: Mapping[str, Limits] | None = None,
+    on_limit: OnLimit = "inject",
     z_step: float = 0.05,
 ) -> pd.DataFrame:
     """Truth table of every (galaxy, filter, program) of a stage-A results table.
@@ -273,13 +289,14 @@ def truth_table(
     Args:
         stage_a: stage-A results (``cmod.results`` columns) of one galaxy.
         redshifts: frames to inject (:func:`select_redshifts`).
-        grid: target pixel grid.
+        grid: target pixel grid, one for every filter or one per filter name.
         z_local: the galaxy's own redshift (for the magnitude law).
         stage_a_zeropoint: zeropoint of the stage-A counts (IMFIT magnitudes).
         law: magnitude law.
         cosmology: cosmology of the scales and distances.
         limits: absolute limits of the stage-A fit per program (:func:`stage_a_limits` by
-            default); a parameter on a limit is not injected.
+            default); a parameter on a limit is noted in ``on_limit``.
+        on_limit: inject such frames (default) or skip them.
         z_step: redshift step of the cubes.
 
     Returns:
@@ -294,14 +311,30 @@ def truth_table(
         raise ValueError("the stage-A table must hold one galaxy")
     if set(stage_a["stage"]) != {"A"}:
         raise ValueError(f"expected stage A only, got {sorted(set(stage_a['stage']))}")
+    if on_limit not in ("inject", "skip"):
+        raise ValueError(f"on_limit must be 'inject' or 'skip', got {on_limit!r}")
     rows: list[dict[str, object]] = []
-    for (_filter, program), cube in stage_a.groupby(["filter", "program"], sort=True):
+    for (filter_name, program), cube in stage_a.groupby(["filter", "program"], sort=True):
+        if isinstance(grid, TargetGrid):
+            filter_grid = grid
+        elif str(filter_name) in grid:
+            filter_grid = grid[str(filter_name)]
+        else:
+            raise ValueError(f"no target grid for filter {filter_name!r}")
         program_limits = (limits or {}).get(str(program)) or stage_a_limits(str(program))
         by_z = {round(float(r["z"]), Z_DECIMALS): r for r in cube.to_dict("records")}
         for z in select_redshifts(list(by_z), redshifts, z_step):
             rows.append(
                 _truth_row(
-                    by_z[z], z, grid, z_local, stage_a_zeropoint, law, cosmology, program_limits
+                    by_z[z],
+                    z,
+                    filter_grid,
+                    z_local,
+                    stage_a_zeropoint,
+                    law,
+                    cosmology,
+                    program_limits,
+                    on_limit,
                 )
             )
     return pd.DataFrame(rows, columns=list(TRUTH_COLUMNS))
@@ -316,6 +349,7 @@ def _truth_row(
     law: MagnitudeLaw,
     cosmology: Cosmology,
     limits: Limits,
+    on_limit: OnLimit = "inject",
 ) -> dict[str, object]:
     z_scale = z if z > 0 else z_local  # nothing is at z = 0: the galaxy where it is
     scale = kpc_per_arcsec(z_scale, cosmology)
@@ -328,6 +362,9 @@ def _truth_row(
     magnitude = intrinsic_magnitude + shift
     flux = 10 ** (-0.4 * (magnitude - grid.zeropoint))
     reason = _skip_reason(row, limits)
+    note = "" if reason else _limit_note(row, limits)
+    if note and on_limit == "skip":
+        reason = note
     i_e = sersic_i_e(flux, r_e, n, axis_ratio) if reason is None else math.nan
     fraction = sersic_flux_fraction((grid.image_size - 1) / 2, r_e, n, axis_ratio)
     return {
@@ -337,6 +374,7 @@ def _truth_row(
         "z": z,
         "status": "skipped" if reason else "ok",
         "reason": reason or "",
+        "on_limit": note,
         "intrinsic_r_e": row["r_e"],
         "intrinsic_r_e_arcsec": row["r_e_arcsec"],
         "intrinsic_r_e_kpc": r_e_kpc,
