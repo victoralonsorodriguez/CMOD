@@ -87,6 +87,12 @@ initial conditions) is recorded in the manifest and the other cubes go on.
 Exit status: `0` every cube processed, `1` some cube failed, `2` invalid configuration or
 missing input, `130` interrupted (Ctrl-C).
 
+A worker process that dies (killed by the system, a crash inside a library) does not stop
+the run: `cmod.log` gets an ERROR line with the process and its signal, and a new pool takes
+the unfinished cubes. A cube that was running in two such deaths is run once more alone; if
+its process dies again it is recorded as failed (`WorkerDied`) and the run goes on. Stages B
+and C do the same.
+
 An interrupted run (Ctrl-C, a crash, the machine going to sleep) is finished in place with
 
 ```bash

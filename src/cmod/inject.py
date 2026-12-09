@@ -493,7 +493,7 @@ def _inject(
     try:
         # B: synthetic cubes
         execute(build_tasks, partial(_build, config=config, run_dir=b_dir), config.workers,
-                on_done, progress)  # fmt: skip
+                on_done, progress, on_crash=_crashed)  # fmt: skip
         # C: refit every synthetic cube
         recover_tasks = []
         for task in build_tasks:
@@ -513,7 +513,7 @@ def _inject(
                 ))  # fmt: skip
         announce_stage(progress, "C", f"refit of the synthetic cubes ({len(recover_tasks)} tasks)")
         execute(recover_tasks, partial(_recover, config=config), config.workers, on_done,
-                progress)  # fmt: skip
+                progress, on_crash=_crashed)  # fmt: skip
     except BaseException:
         for manifest in manifests.values():
             manifest.update(status="interrupted", finished_utc=utc_now())
@@ -533,6 +533,11 @@ def _inject(
     logger.info("injection finished: %d tasks ok, %d failed; results in %s",
                 len(outcomes) - failed, failed, c_dir / RESULTS)  # fmt: skip
     return InjectReport(run_dir, outcomes, written)
+
+
+def _crashed(task: BuildTask | RecoverTask, message: str) -> InjectOutcome:
+    """Outcome of a task that kept killing its worker process."""
+    return InjectOutcome(task.label, "failed", 0, 0, 0.0, f"WorkerDied: {message}")
 
 
 def _target_record(config: InjectConfig, filter_name: str) -> dict[str, object]:

@@ -204,6 +204,12 @@ def _stage_a_task(
     return run_task(task, config, on_frame)
 
 
+def _crashed(task: CubeTask, message: str) -> CubeOutcome:
+    """Outcome of a cube that kept killing its worker process."""
+    return CubeOutcome(task.cube.galaxy, task.cube.filter, task.program, "failed", 0, 0, 0.0,
+                       f"WorkerDied: {message}")  # fmt: skip
+
+
 def _inputs(config: RunConfig, cubes: Sequence[CubeFile]) -> list[dict[str, object]]:
     paths = [cube.path for cube in cubes]
     if isinstance(config.psf, PsfFile):
@@ -358,7 +364,7 @@ def _run(
     try:
         announce_stage(progress, "A", f"Sérsic fits of the MUSE cubes ({len(pending)} tasks)")
         execute(pending, partial(_stage_a_task, config=config), config.workers, on_done,
-                progress)  # fmt: skip
+                progress, on_crash=_crashed)  # fmt: skip
     except BaseException:
         manifest.update(status="interrupted", finished_utc=utc_now())
         logger.error("run interrupted; finished cubes are in %s", stage_dir / CHECKPOINTS)

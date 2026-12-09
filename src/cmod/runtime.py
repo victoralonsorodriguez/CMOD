@@ -15,8 +15,10 @@ import logging.handlers
 import multiprocessing
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
@@ -29,11 +31,13 @@ from cmod.provenance import environment, git_state
 __all__ = [
     "LOGS",
     "LOG_FORMAT",
+    "MAX_STRIKES",
     "Manifest",
     "ProgressCallback",
     "RunProgress",
     "Task",
     "TaskOutcome",
+    "WorkerDied",
     "announce_stage",
     "create_run_dir",
     "execute",
@@ -268,6 +272,7 @@ def execute[TaskT: Task, OutcomeT: TaskOutcome](
     workers: int,
     on_done: Callable[[OutcomeT], None],
     progress: RunProgress | None = None,
+    on_crash: Callable[[TaskT, str], OutcomeT] | None = None,
 ) -> None:
     """Run ``fn(task, on_progress)`` for every task; ``on_done`` gets each outcome as it ends.
 
@@ -275,6 +280,12 @@ def execute[TaskT: Task, OutcomeT: TaskOutcome](
     ``fn``, the tasks and the outcomes must be picklable (``fn`` a module-level function or
     a ``functools.partial`` of one). ``fn`` should not raise for a failing task: an exception
     stops the run.
+
+    A worker process that dies (killed by the system, a crash in a library) does not stop the
+    run: the death is logged, a new pool takes the unfinished tasks and the run goes on. A task
+    that was running in :data:`MAX_STRIKES` deaths is run again alone, in a process of its own;
+    if that process dies too, ``on_crash(task, message)`` gives its failed outcome (without
+    ``on_crash`` the run stops with :class:`WorkerDied`).
     """
     if progress is not None:
         progress.start(tasks)
@@ -283,6 +294,50 @@ def execute[TaskT: Task, OutcomeT: TaskOutcome](
             on_progress = None if progress is None else partial(progress.update, task.label)
             on_done(_call(fn, task, on_progress))
         return
+    pending = list(tasks)
+    strikes: dict[str, int] = {}
+    suspects: list[TaskT] = []
+    while pending:
+        unfinished = _run_pool(pending, fn, min(workers, len(pending)), on_done, progress)
+        pending = []
+        for task, in_flight in unfinished:
+            if in_flight:
+                strikes[task.label] = strikes.get(task.label, 0) + 1
+            (suspects if strikes.get(task.label, 0) >= MAX_STRIKES else pending).append(task)
+    for task in suspects:  # alone: a death now is this task's
+        logger.warning("%s: running it alone (it was running when %d workers died)",
+                       task.label, strikes[task.label])  # fmt: skip
+        unfinished = _run_pool([task], fn, 1, on_done, progress, alone=True)
+        if unfinished:
+            message = f"its worker process died {strikes[task.label] + 1} times"
+            if on_crash is None:
+                raise WorkerDied(f"{task.label}: {message}")
+            logger.error("%s: failed: %s", task.label, message)
+            on_done(on_crash(task, message))
+
+
+MAX_STRIKES = 2
+"""Deaths of a worker a task may be running in before it is run alone."""
+
+
+class WorkerDied(RuntimeError):
+    """A task kept killing its worker process and no failed outcome can be made for it."""
+
+
+def _run_pool[TaskT: Task, OutcomeT: TaskOutcome](
+    tasks: Sequence[TaskT],
+    fn: Callable[[TaskT, ProgressCallback | None], OutcomeT],
+    workers: int,
+    on_done: Callable[[OutcomeT], None],
+    progress: RunProgress | None,
+    alone: bool = False,
+) -> list[tuple[TaskT, bool]]:
+    """Run the tasks in a new pool; the unfinished ones if a worker died (``in_flight``: the
+    task had started, i.e. its log was written since the pool started).
+
+    Every pool gets queues of its own: a process that dies while writing to a queue can leave
+    it locked for good.
+    """
     context = multiprocessing.get_context("spawn")
     queue = context.Queue()
     listener = logging.handlers.QueueListener(
@@ -296,24 +351,79 @@ def execute[TaskT: Task, OutcomeT: TaskOutcome](
         )
         forwarder.start()
     listener.start()
+    started = time.time()
+    finished: set[str] = set()
+    broken: BrokenProcessPool | None = None
+    deaths = ""
+    pool = ProcessPoolExecutor(
+        max_workers=workers,
+        mp_context=context,
+        initializer=_init_worker,
+        initargs=(queue, logging.DEBUG, progress_queue),
+    )
     try:
-        with ProcessPoolExecutor(
-            max_workers=min(workers, len(tasks)),
-            mp_context=context,
-            initializer=_init_worker,
-            initargs=(queue, logging.DEBUG, progress_queue),
-        ) as pool:
-            futures: dict[Future[OutcomeT], TaskT] = {
-                pool.submit(_run_in_worker, fn, task): task for task in tasks
-            }
+        futures: dict[Future[OutcomeT], TaskT] = {
+            pool.submit(_run_in_worker, fn, task): task for task in tasks
+        }
+        for future in as_completed(futures):
             try:
-                for future in as_completed(futures):
-                    on_done(future.result())
-            except BaseException:
-                pool.shutdown(wait=False, cancel_futures=True)
-                raise
+                outcome = future.result()
+            except BrokenProcessPool as exc:
+                broken = exc
+                continue
+            finished.add(futures[future].label)
+            on_done(outcome)
+    except BaseException:
+        _stop_pool(pool)
+        raise
     finally:
+        if broken is not None:
+            deaths = _stop_pool(pool)
+        else:
+            pool.shutdown(wait=True)
         listener.stop()
         if progress_queue is not None and forwarder is not None:
             progress_queue.put(None)
             forwarder.join(timeout=5)
+    if broken is None:
+        return []
+    unfinished = [
+        (task, _started_since(task, started)) for task in tasks if task.label not in finished
+    ]
+    in_flight = [task.label for task, running in unfinished if running]
+    if alone:
+        logger.error("the worker process of %s died (%s)", tasks[0].label,
+                     deaths or "exit status unknown")  # fmt: skip
+        return unfinished
+    logger.error("a worker process died (%s); %d tasks unfinished, running again in a new pool"
+                 " (were running: %s)", deaths or "exit status unknown", len(unfinished),
+                 ", ".join(in_flight) or "none")  # fmt: skip
+    return unfinished
+
+
+def _started_since(task: Task, start: float) -> bool:
+    try:
+        return task.log.stat().st_mtime >= start
+    except OSError:
+        return False
+
+
+def _stop_pool(pool: ProcessPoolExecutor) -> str:
+    """Kill every worker of a pool and return how the dead ones ended (``pid N: signal 9``).
+
+    ``shutdown(wait=True)`` could wait for ever on a worker blocked by a dead one.
+    """
+    processes = list(getattr(pool, "_processes", {}).values())  # private: no public access
+    deaths = []
+    for process in processes:
+        code = process.exitcode
+        if code is not None and code != 0:
+            how = f"signal {-code}" if code < 0 else f"exit status {code}"
+            deaths.append(f"pid {process.pid}: {how}")
+    for process in processes:
+        if process.is_alive():
+            process.kill()
+    pool.shutdown(wait=False, cancel_futures=True)
+    for process in processes:
+        process.join(timeout=5)
+    return "; ".join(deaths)

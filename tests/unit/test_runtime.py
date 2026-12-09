@@ -16,6 +16,7 @@ from cmod.runtime import (
     ProgressCallback,
     Task,
     TaskOutcome,
+    WorkerDied,
     execute,
     manifest_header,
     run_logging,
@@ -107,3 +108,47 @@ def test_manifest_is_rewritten_as_it_changes(tmp_path: Path) -> None:
     manifest.update(status="finished")
     assert json.loads((tmp_path / "manifest.json").read_text())["status"] == "finished"
     assert not (tmp_path / "manifest.tmp").exists()
+
+
+def die_sometimes(job: Job, on_progress: ProgressCallback | None) -> Done:
+    """Kills its own process: ``die`` always, ``once`` the first time (a marker file)."""
+    import os
+    import signal
+    import time
+
+    logger.info("%s: starting", job.label)
+    marker = job.log.with_suffix(".died")
+    if job.label.startswith("die") or (job.label.startswith("once") and not marker.exists()):
+        marker.touch()
+        time.sleep(0.2)  # let the other workers start their tasks
+        os.kill(os.getpid(), signal.SIGKILL)
+    time.sleep(0.05)
+    return Done(job.label, job.frames)
+
+
+def test_a_dying_worker_does_not_stop_the_run(tmp_path: Path) -> None:
+    """A killed worker is logged, the unfinished tasks run in a new pool, and a task that
+    kills every process it runs in ends as failed."""
+    jobs = [Job(name, 1, tmp_path / f"{name}.log")
+            for name in ("a", "b", "once", "c", "d", "die", "e")]  # fmt: skip
+    done: list[Done] = []
+    crashed: list[str] = []
+
+    def on_crash(job: Job, message: str) -> Done:
+        crashed.append(f"{job.label}: {message}")
+        return Done(job.label, -1)
+
+    with run_logging(tmp_path):
+        execute(jobs, die_sometimes, 3, done.append, on_crash=on_crash)
+    assert sorted(d.label for d in done) == sorted(j.label for j in jobs)
+    assert [d.label for d in done if d.total == -1] == ["die"]
+    assert crashed == ["die: its worker process died 3 times"]
+    run_log = (tmp_path / "cmod.log").read_text()
+    assert "a worker process died (pid" in run_log and "signal 9" in run_log
+    assert "die: failed: its worker process died 3 times" in run_log
+
+
+def test_a_dying_worker_without_a_crash_outcome_stops_the_run(tmp_path: Path) -> None:
+    jobs = [Job(name, 1, tmp_path / f"{name}.log") for name in ("a", "die")]
+    with pytest.raises(WorkerDied, match="die: its worker process died"):
+        execute(jobs, die_sometimes, 2, lambda done: None)
