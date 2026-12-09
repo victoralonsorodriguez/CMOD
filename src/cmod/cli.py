@@ -174,19 +174,31 @@ def _config(args: argparse.Namespace) -> RunConfig:
     return load_config(args.configs, _overrides(args, FIT_SHORTCUTS))
 
 
+SHARED_SHORTCUTS = ("name", "galaxies", "filters", "programs", "workers", "runs_dir", "csv",
+                    "keep_workdirs")  # fmt: skip
+"""Shortcut options that every stage has: with ``cmod run`` they set every stage."""
+
+
 def _pipeline_config(args: argparse.Namespace) -> PipelineConfig:
-    """The pipeline files; ``--set`` keys are dotted from the section (``A_fit.ellipse.sma``),
-    the shortcut options go to stage A (only ``--workers`` with ``--resume``)."""
+    """The pipeline files; ``--set`` keys are dotted from the section (``A_fit.ellipse.sma``,
+    ``run.workers``). The shortcut options win over the files: the shared ones
+    (:data:`SHARED_SHORTCUTS`) set every stage, the others stage A. With ``--resume`` stage A
+    keeps the run's settings (only ``--workers`` may change)."""
     from cmod.pipeline_config import load_pipeline_config
 
+    resume = getattr(args, "resume", None) is not None
     overrides: list[dict[str, Any]] = [parse_override(text) for text in args.overrides]
-    if getattr(args, "resume", None) is None:
-        (shortcuts,) = _overrides(argparse.Namespace(**{**vars(args), "overrides": []}),
-                                  FIT_SHORTCUTS)  # fmt: skip
-        overrides.append({STAGE_DIRS["A"]: shortcuts})
+    (shortcuts,) = _overrides(argparse.Namespace(**{**vars(args), "overrides": []}),
+                              FIT_SHORTCUTS)  # fmt: skip
+    shared = {k: v for k, v in shortcuts.items() if k in SHARED_SHORTCUTS}
+    for stage, name in STAGE_DIRS.items():
+        if stage == "A" and not resume:
+            overrides.append({name: shortcuts})
+        elif stage != "A" and shared:
+            overrides.append({name: shared})
     if getattr(args, "stages", None) is not None:
         overrides.append({"stages": args.stages})
-    return load_pipeline_config(args.configs, overrides)
+    return load_pipeline_config(args.configs, overrides, resume=resume)
 
 
 def _synthetic_config(paths: Sequence[Path], overrides: Sequence[dict[str, Any]] = ()) -> Any:
@@ -279,16 +291,14 @@ RESUME_OPTIONS = frozenset({"workers"})
 """Settings that may change when a run is resumed."""
 
 
-def _check_resume_options(args: argparse.Namespace, pipeline: PipelineConfig | None) -> None:
+def _check_resume_options(args: argparse.Namespace) -> None:
     """With ``--resume`` stage A keeps the run's configuration: only ``--workers`` may change
-    (and, with ``cmod run``, the settings of stages B and C)."""
+    (and, with ``cmod run``, the settings of stages B and C in the pipeline files)."""
     changed = [option for option in FIT_SHORTCUTS if getattr(args, option) is not None]
     extra = [*(f"--{o.replace('_', '-')}" for o in changed if o not in RESUME_OPTIONS),
              *(["--dry-run"] if args.dry_run else [])]  # fmt: skip
-    if pipeline is None:
+    if args.command == "fit":
         extra += [*(["CONFIG"] if args.configs else []), *(["--set"] if args.overrides else [])]
-    elif STAGE_DIRS["A"] in pipeline.model_fields_set:
-        extra.append(f"settings of {STAGE_DIRS['A']}")
     if extra:
         raise ConfigError(f"--resume uses the run's own configuration; not allowed: {extra}")
 
@@ -330,10 +340,11 @@ def _pipeline(args: argparse.Namespace, argv: Sequence[str], console: Console) -
     """``cmod fit`` (stage A) and ``cmod run`` (the stages of a pipeline into one run)."""
     if args.dry_run and args.resume is not None:
         raise ConfigError("--dry-run only lists the cubes of a new stage A")
+    if args.resume is not None:
+        _check_resume_options(args)
     pipeline = _pipeline_config(args) if args.command == "run" else None  # validated up front
     stages: list[Stage] = pipeline.stages if pipeline is not None else ["A"]
     if args.resume is not None:
-        _check_resume_options(args, pipeline)
         config_a = None
     elif stages[0] != "A":
         raise ConfigError("a new run starts at stage A; for an existing run use --resume RUN "

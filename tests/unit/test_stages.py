@@ -185,3 +185,36 @@ def test_invalid_pipeline_files_are_rejected(tmp_path: Path, text: str) -> None:
     path.write_text(text)
     with pytest.raises(ConfigError):
         load_pipeline_config([path])
+
+
+def test_the_run_section_sets_every_stage_and_a_stage_section_wins(tmp_path: Path) -> None:
+    path = tmp_path / "p.yaml"
+    path.write_text("run: {name: m84, galaxies: [M84], workers: 6, csv: true}\n"
+                    "C_recovery: {workers: 2}\n")  # fmt: skip
+    config = load_pipeline_config([path])
+    for stage in (config.A_fit, config.B_synthetic, config.C_recovery):
+        assert (stage.name, stage.galaxies, stage.csv) == ("m84", ["M84"], True)
+    assert (config.A_fit.workers, config.B_synthetic.workers, config.C_recovery.workers) == (
+        6, 6, 2,
+    )  # fmt: skip
+    # overrides: run.* like the file, a stage key wins over both
+    later = load_pipeline_config([path], [{"run": {"workers": 8}}, {"B_synthetic": {"workers": 1}}])
+    assert (later.A_fit.workers, later.B_synthetic.workers, later.C_recovery.workers) == (8, 1, 2)
+    # with --resume stage A keeps the run's settings: run goes to B and C only
+    resumed = load_pipeline_config([path], resume=True)
+    assert resumed.A_fit.workers == 1 and resumed.B_synthetic.workers == 6
+    bad = tmp_path / "bad.yaml"
+    for text in ("run: {seed: 1}\n", "run: {workers: 0}\n"):  # a key of one stage; invalid
+        bad.write_text(text)
+        with pytest.raises(ConfigError):
+            load_pipeline_config([bad])
+
+
+def test_run_shortcut_options_set_every_stage(tmp_path: Path) -> None:
+    path = tmp_path / "p.yaml"
+    path.write_text("run: {workers: 6}\nB_synthetic: {workers: 3}\n")
+    args = cli._parser().parse_args(["run", str(path), "--workers", "2", "--galaxies", "M84",
+                                     "--max-frames", "5"])  # fmt: skip
+    config = cli._pipeline_config(args)
+    assert {config.A_fit.workers, config.B_synthetic.workers, config.C_recovery.workers} == {2}
+    assert config.C_recovery.galaxies == ["M84"] and config.A_fit.max_frames == 5

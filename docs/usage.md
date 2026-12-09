@@ -107,22 +107,23 @@ table is in `A_fit/checkpoints/` and runs the others again from their first fram
 interrupted halfway restarts). The manifest keeps the earlier outcomes and lists every
 resumption with its command and code commit (a warning if the commit changed). A finished
 stage A is left as it is. With `cmod run`, stages B and C that finished are skipped and the
-missing ones run with the settings of the pipeline files (their `A_fit` section is not
-allowed: stage A keeps the run's own); an interrupted `B_synthetic/` or `C_recovery/` cannot
+missing ones run with the settings of the pipeline files (stage A keeps the run's own: an
+`A_fit` section is an error and `run` applies to B and C); an interrupted `B_synthetic/` or `C_recovery/` cannot
 be resumed yet.
 
 ## A whole pipeline: `cmod run`
 
 `cmod run` takes pipeline files (`configs/pipeline/`): the stages to run (A, B and C by
-default) and one section per stage, `A_fit`, `B_synthetic` and `C_recovery`, each with the
-settings of that stage or the path of a stage file (relative to the pipeline file):
+default), a `run` section with the settings every stage shares (`name`, `runs_dir`,
+`galaxies`, `filters`, `programs`, `workers`, `csv`, `keep_workdirs`) and one section per
+stage, `A_fit`, `B_synthetic` and `C_recovery`, each with the settings of that stage or the
+path of a stage file (relative to the pipeline file). A stage section wins over `run`:
 
 ```yaml
 # configs/pipeline/all_filters.yaml
 stages: [A, B, C]
+run: {workers: 10, csv: true}
 A_fit:
-  workers: 10
-  csv: true
   psf: {path: data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits}
 B_synthetic: ../B_synthetic/all_filters.yaml
 C_recovery: ../C_recovery/all_filters.yaml
@@ -134,11 +135,12 @@ uv run cmod run configs/pipeline/all_filters.yaml --stages A B --set B_synthetic
 uv run cmod run --resume runs/<run>                    # the stages still missing
 ```
 
-The shortcut options (`--galaxies`, `--workers`…) set stage A; `--set` keys start with the
-section (`A_fit.ellipse.sma=40`). Stages B and C select `all` by default, i.e. whatever the
-previous stage made. Every section is checked before anything runs; a missing section means
-the defaults of that stage. The stages stay independent: each writes its own folder and
-`config.yaml` in the run.
+The shortcut options win over the files: those every stage has (`--galaxies`, `--workers`,
+`--name`…) set every stage, the others (`--max-frames`, `--centre`, `--raw-dir`) stage A.
+`--set` keys start with the section (`run.workers=4`, `A_fit.ellipse.sma=40`). Stages B and C
+select `all` by default, i.e. whatever the previous stage made. Every section is checked
+before anything runs; a missing section means the defaults of that stage. The stages stay
+independent: each writes its own folder and `config.yaml` in the run.
 
 ## Configuration
 

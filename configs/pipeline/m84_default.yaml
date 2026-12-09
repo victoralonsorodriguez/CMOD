@@ -1,0 +1,6 @@
+# M84 on every filter, stages A, B and C with the defaults of each stage:
+#   uv run cmod run configs/pipeline/m84_default.yaml
+run:
+  name: m84_default
+  galaxies: [M84]
+  workers: 6

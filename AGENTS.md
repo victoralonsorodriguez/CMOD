@@ -54,7 +54,8 @@ One command per stage, each with its own settings (defaults, then the YAML files
 `--set KEY=VALUE` and the shortcut options): `cmod fit [CONFIG.yaml ...]` (stage A, a new run),
 `cmod synthetic RUN [CONFIG.yaml ...]` (stage B) and `cmod recover RUN [CONFIG.yaml ...]`
 (stage C) into that run, and `cmod run PIPELINE.yaml` for the stages of a pipeline file
-(`configs/pipeline/`, one section per stage) into one run. Each run
+(`configs/pipeline/`: a `run` section shared by every stage, one section per stage) into one
+run. Each run
 `runs/<YYYYmmdd_HHMMSS>_<name>/` has a run log and one folder per stage:
 
 ```

@@ -1,32 +1,56 @@
 """Configuration of a whole pipeline (``cmod run``): the stages to run and the settings of each.
 
-A pipeline file has one section per stage, named like the stage directories of a run, each
-holding the settings of that stage (the same as a file of ``cmod fit``, ``cmod synthetic`` or
+A pipeline file has a ``run`` section with the settings every stage shares (:class:`RunSection`)
+and one section per stage, named like the stage directories of a run, each holding the
+settings of that stage (the same as a file of ``cmod fit``, ``cmod synthetic`` or
 ``cmod recover``), or the path of such a file, relative to the pipeline file::
 
     stages: [A, B, C]
-    A_fit: {galaxies: [NGC307], workers: 10, csv: true}
+    run: {name: ngc307_all, galaxies: [NGC307], workers: 10, csv: true}
+    A_fit: {psf: {path: psf.fits}}
     B_synthetic: ../B_synthetic/all_filters.yaml
-    C_recovery: {start: moments, workers: 10}
+    C_recovery: {start: moments, workers: 4}     # a stage section wins over run
 
 A missing section means the defaults of that stage. Several files are layered in order, then
-the ``--set`` overrides (``A_fit.ellipse.sma=40``).
+the overrides (``--set A_fit.ellipse.sma=40`` or ``run.workers=4``).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from cmod.config import ConfigError, RunConfig, load_model, merge_settings, read_yaml
+from cmod.config import (
+    ConfigError,
+    Program,
+    RunConfig,
+    load_model,
+    merge_settings,
+    read_yaml,
+)
 from cmod.recover_run import RecoverConfig
 from cmod.stages import STAGE_DIRS, STAGES, Stage
 from cmod.synthetic_run import SyntheticConfig
 
-__all__ = ["PipelineConfig", "load_pipeline_config"]
+__all__ = ["PipelineConfig", "RunSection", "load_pipeline_config"]
+
+
+class RunSection(BaseModel):
+    """Settings of the ``run`` section, given once for every stage (null: not given)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str | None = None
+    runs_dir: Path | None = None
+    galaxies: list[str] | Literal["all"] | None = None
+    filters: list[str] | Literal["all"] | None = None
+    programs: list[Program] | None = None
+    workers: int | None = None
+    csv: bool | None = None
+    keep_workdirs: bool | None = None
 
 
 class PipelineConfig(BaseModel):
@@ -64,14 +88,29 @@ def _read_pipeline(path: Path) -> dict[str, Any]:
 
 
 def load_pipeline_config(
-    paths: Sequence[Path] = (), overrides: Sequence[Mapping[str, Any]] = ()
+    paths: Sequence[Path] = (),
+    overrides: Sequence[Mapping[str, Any]] = (),
+    *,
+    resume: bool = False,
 ) -> PipelineConfig:
-    """Defaults, then each pipeline file, then each override.
+    """Defaults, then each pipeline file, then each override; the ``run`` section goes under
+    every stage section.
+
+    Args:
+        resume: for ``cmod run --resume``: stage A keeps the run's own settings, so an
+            ``A_fit`` section is an error and ``run`` applies to stages B and C only.
 
     Raises:
         ConfigError: if a file cannot be read or the result is not valid.
     """
     data: dict[str, Any] = {}
-    for path in paths:
-        data = merge_settings(data, _read_pipeline(path))
-    return load_model(PipelineConfig, (), [data, *overrides])
+    for layer in [*(_read_pipeline(path) for path in paths), *overrides]:
+        data = merge_settings(data, layer)
+    if resume and STAGE_DIRS["A"] in data:
+        raise ConfigError(f"--resume uses the run's own stage A: no {STAGE_DIRS['A']} section")
+    shared = load_model(RunSection, (), [data.pop("run", None) or {}])
+    common = shared.model_dump(mode="json", exclude_none=True)
+    for stage, name in STAGE_DIRS.items():
+        if not (resume and stage == "A"):
+            data[name] = merge_settings(common, data.get(name) or {})
+    return load_model(PipelineConfig, (), [data])

@@ -2,17 +2,11 @@
 #   uv run cmod run configs/pipeline/ic719_f444w_poc.yaml
 #   uv run --extra plot python scripts/plot_injection.py runs/<that run>
 stages: [A, B, C]
+run: {name: ic719_f444w_poc, galaxies: [IC719], filters: [F444W], workers: 4, csv: true}
 A_fit:
-  name: ic719_f444w_poc
-  galaxies: [IC719]
-  filters: [F444W]
   max_frames: 41
   psf: {path: data/legacy_runs_v1/psf_small_stacked_original_flux_norm.fits}
 B_synthetic:
   background: {kind: gaussian, sigma: 0.01}
-  workers: 4
-  csv: true
 C_recovery:
   start: moments
-  workers: 4
-  csv: true
