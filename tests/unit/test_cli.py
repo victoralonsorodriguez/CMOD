@@ -84,3 +84,29 @@ def dump_ellipse() -> str:
     """The fast isophote settings as an inline YAML mapping for ``--set``."""
     data = RunConfig(ellipse=FAST_ELLIPSE).model_dump(mode="json")["ellipse"]
     return yaml.safe_dump(data, default_flow_style=True).strip()
+
+
+def test_resume_takes_only_the_run_and_the_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    raw = tmp_path / "raw" / "M84"
+    raw.mkdir(parents=True)
+    write_cube(raw / "m84_VBIN018_SL_zSimJ_F150W.fits", n_frames=2)
+    monkeypatch.setattr(RunConfig, "backend", lambda self, program, galaxy: FakeBackend())
+    psf = psf_file(tmp_path)
+    argv = ["run", "--raw-dir", str(tmp_path / "raw"), "--runs-dir", str(tmp_path / "runs"),
+            "--galaxies", "M84", "--programs", "galfit", "--set", f"psf.path={psf}",
+            "--set", f"ellipse={dump_ellipse()}"]  # fmt: skip
+    assert main(argv) == EXIT_OK
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    assert main(["run", "--resume", str(run_dir)]) == EXIT_USAGE  # already finished
+    manifest = run_dir / "A" / "manifest.json"
+    content = json.loads(manifest.read_text())
+    manifest.write_text(json.dumps({**content, "status": "interrupted"}))
+    (run_dir / "A" / "results").rename(run_dir / "A" / "old_results")
+    assert main(["run", "--resume", str(run_dir), "--galaxies", "M84"]) == EXIT_USAGE
+    assert main(["run", "--resume", str(run_dir), "--workers", "1"]) == EXIT_OK
+    assert (run_dir / "A" / "results" / "M84.parquet").is_file()
+    assert json.loads(manifest.read_text())["status"] == "finished"

@@ -87,6 +87,18 @@ initial conditions) is recorded in the manifest and the other cubes go on.
 Exit status: `0` every cube processed, `1` some cube failed, `2` invalid configuration or
 missing input, `130` interrupted (Ctrl-C).
 
+An interrupted run (Ctrl-C, a crash, the machine going to sleep) is finished in place with
+
+```bash
+uv run cmod run --resume runs/<run> [--workers N] [--full --inject-config ...]
+```
+
+It uses the run's own `A/config.yaml` (only `--workers` may change), keeps every cube whose
+table is in `A/checkpoints/` and runs the others again from their first frame (a cube
+interrupted halfway restarts). The manifest keeps the earlier outcomes and lists every
+resumption with its command and code commit (a warning if the commit changed). A finished
+stage A cannot be resumed; stages B and C are not resumable yet (rerun `cmod inject`).
+
 ## Configuration
 
 Settings are layered, each layer overriding the previous one:

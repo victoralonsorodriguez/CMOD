@@ -14,11 +14,11 @@ import yaml
 from astropy.io import fits
 from synthetic import FAST_ELLIPSE, FakeBackend, psf_file, write_cube
 
-from cmod.config import RunConfig
+from cmod.config import ConfigError, RunConfig
 from cmod.cosmology import kpc_per_arcsec
 from cmod.cubes import CubeSearchError
 from cmod.results import read_results
-from cmod.run import run
+from cmod.run import resume, run
 from cmod.runtime import Task, TaskOutcome, create_run_dir
 
 CUBE = "m84_VBIN018_SL_zSimJ_{}.fits"
@@ -203,6 +203,24 @@ def test_interrupted_run_keeps_the_checkpoints(
     assert not (run_dir / "A" / "results").exists()
     manifest = json.loads((run_dir / "A" / "manifest.json").read_text())
     assert manifest["status"] == "interrupted"
+
+    # --resume: the finished cube is kept, the other runs, the results are written
+    monkeypatch.setattr(run_module, "run_task", real)
+    report = resume(run_dir, workers=1)
+    assert report.ok and report.run_dir == run_dir
+    df = read_results(run_dir / "A" / "results")
+    assert sorted(set(df["filter"])) == ["EucVISab", "F150W"]
+    assert not (run_dir / "A" / "checkpoints").exists()
+    manifest = json.loads((run_dir / "A" / "manifest.json").read_text())
+    assert manifest["status"] == "finished"
+    assert [c["filter"] for c in manifest["cubes"]] == ["EucVISab", "F150W"]
+    (resumed,) = manifest["resumed"]
+    assert (resumed["kept"], resumed["pending"]) == (1, 1)
+    assert "resuming" in (run_dir / "cmod.log").read_text()
+    with pytest.raises(ConfigError, match="already finished"):
+        resume(run_dir)
+    with pytest.raises(ConfigError, match="not a run directory"):
+        resume(tmp_path)
 
 
 @dataclass

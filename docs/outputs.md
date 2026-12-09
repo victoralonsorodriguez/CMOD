@@ -16,7 +16,7 @@ A/                 stage A, Sérsic fits of the MUSE cubes (cmod run)
                    final tables, one per galaxy
   checkpoints/<galaxy>_<filter>_<program>.parquet
                    each cube's table as soon as it ends; removed once results/ is
-                   written, kept if the run is interrupted
+                   written, kept if the run is interrupted (cmod run --resume)
   work/<galaxy>/<filter>/<program>/
                    PSF and the input/output files of every failed fit (of every fit with
                    keep_workdirs: true), one folder per frame (z0.05/, ...)

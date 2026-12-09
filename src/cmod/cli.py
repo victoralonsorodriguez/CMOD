@@ -17,7 +17,7 @@ import logging
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
 from rich.logging import RichHandler
@@ -27,6 +27,9 @@ from cmod.config import ConfigError, RunConfig, dump_config, load_config, parse_
 from cmod.cubes import CubeSearchError, find_cubes
 from cmod.fitting import CENTRE_MODES
 from cmod.progress import ProgressBars
+
+if TYPE_CHECKING:
+    from cmod.run import RunReport
 
 __all__ = ["main"]
 
@@ -81,6 +84,13 @@ def _parser() -> argparse.ArgumentParser:
     _add_config_arguments(run)
     run.add_argument(
         "--dry-run", action="store_true", help="show the cubes that would run, run nothing"
+    )
+    run.add_argument(
+        "--resume",
+        type=Path,
+        metavar="RUN_DIR",
+        help="finish an interrupted run in place, with its own configuration (only --workers, "
+        "--full, --inject-config and -v may be given)",
     )
     run.add_argument(
         "--full",
@@ -240,6 +250,25 @@ def _inject(args: argparse.Namespace, argv: Sequence[str], console: Console) -> 
     return EXIT_OK if report.ok else EXIT_FAILED_CUBES
 
 
+RESUME_OPTIONS = frozenset({"workers"})
+"""Settings that may change when a run is resumed."""
+
+
+def _resume(args: argparse.Namespace, argv: Sequence[str], console: Console) -> RunReport:
+    from cmod.run import resume
+
+    changed = [option for option in SHORTCUTS if getattr(args, option) is not None]
+    extra = [*(["CONFIG"] if args.configs else []), *(["--set"] if args.overrides else []),
+             *(f"--{o.replace('_', '-')}" for o in changed if o not in RESUME_OPTIONS),
+             *(["--dry-run"] if args.dry_run else [])]  # fmt: skip
+    if extra:
+        raise ConfigError(f"--resume uses the run's own configuration; not allowed: {extra}")
+    if console.is_terminal:
+        with ProgressBars(console) as bars:
+            return resume(args.resume, argv=argv, progress=bars, workers=args.workers)
+    return resume(args.resume, argv=argv, workers=args.workers)
+
+
 def _full(
     stage_a: Path, configs: Sequence[Path], argv: Sequence[str], console: Console, ok: bool
 ) -> int:
@@ -273,16 +302,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         command = ["cmod", *(argv if argv is not None else sys.argv[1:])]
         if args.command == "inject":
             return _inject(args, command, console)
-        config = _config(args)
-        if args.dry_run:
-            return _dry_run(config)
-        from cmod.run import run  # heavy imports only when running
-
-        if console.is_terminal:
-            with ProgressBars(console) as bars:
-                report = run(config, argv=command, progress=bars)
+        if args.resume is not None:
+            report = _resume(args, command, console)
         else:
-            report = run(config, argv=command)
+            config = _config(args)
+            if args.dry_run:
+                return _dry_run(config)
+            from cmod.run import run  # heavy imports only when running
+
+            if console.is_terminal:
+                with ProgressBars(console) as bars:
+                    report = run(config, argv=command, progress=bars)
+            else:
+                report = run(config, argv=command)
         if args.full:
             return _full(report.run_dir, args.inject_config, command, console, report.ok)
     except (ConfigError, CubeSearchError) as exc:

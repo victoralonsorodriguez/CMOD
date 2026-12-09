@@ -25,6 +25,7 @@ unexpected error) is recorded in the manifest and the run goes on.
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import time
@@ -33,13 +34,13 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pandas as pd
 from astropy.io import fits
 
 from cmod import catalogs
-from cmod.config import Program, PsfFile, RunConfig, dump_config
+from cmod.config import ConfigError, Program, PsfFile, RunConfig, dump_config, load_config
 from cmod.cosmology import kpc_per_arcsec, scale_redshift
 from cmod.cubes import CubeFile, find_cubes
 from cmod.pipeline import FrameCallback, run_cube
@@ -58,14 +59,14 @@ from cmod.runtime import (
     utc_now,
 )
 
-__all__ = ["CubeOutcome", "CubeTask", "RunReport", "plan_tasks", "run", "run_task"]
+__all__ = ["CubeOutcome", "CubeTask", "RunReport", "plan_tasks", "resume", "run", "run_task"]
 
 logger = logging.getLogger(__name__)
 
 CHECKPOINTS = "checkpoints"
+"""Run subdirectory with the table of every finished cube, until the final tables exist."""
 STAGE_A = "A"
 """Subdirectory of a run with the stage-A outputs (``B`` and ``C`` hold stages B and C)."""
-"""Run subdirectory with the table of every finished cube, until the final tables exist."""
 
 
 @dataclass(frozen=True)
@@ -258,27 +259,84 @@ def run(
         return _run(config, cubes, run_dir, argv, progress)
 
 
+FINISHED = ("finished", "finished_with_failures")
+
+
+def resume(
+    run_dir: Path,
+    argv: Sequence[str] | None = None,
+    progress: RunProgress | None = None,
+    workers: int | None = None,
+) -> RunReport:
+    """Finish an interrupted stage-A run in its own directory.
+
+    The configuration is the run's ``A/config.yaml`` (``workers`` may change). Cubes whose
+    table is in ``A/checkpoints/`` are kept; the others (not started, interrupted or failed)
+    run again from their first frame. The manifest keeps the outcomes of the kept cubes and
+    lists every resumption (time, command, code commit).
+
+    Raises:
+        ConfigError: if ``run_dir`` is not a stage-A run or its stage A already finished.
+        CubeSearchError: if the cubes of the run are no longer found.
+    """
+    stage_dir = run_dir / STAGE_A
+    config_path = stage_dir / "config.yaml"
+    if not config_path.is_file():
+        raise ConfigError(f"{run_dir} is not a run directory (no A/config.yaml)")
+    manifest_path = stage_dir / "manifest.json"
+    previous: dict[str, Any] = (
+        json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
+    )
+    if previous.get("status") in FINISHED:
+        raise ConfigError(f"stage A of {run_dir} already finished ({previous['status']})")
+    config = load_config([config_path], [{"workers": workers}] if workers is not None else [])
+    cubes = find_cubes(config.raw_dir, config.galaxies, config.filters)
+    with run_logging(run_dir):
+        return _run(config, cubes, run_dir, argv, progress, previous=previous)
+
+
 def _run(
     config: RunConfig,
     cubes: Sequence[CubeFile],
     run_dir: Path,
     argv: Sequence[str] | None,
     progress: RunProgress | None,
+    previous: dict[str, Any] | None = None,
 ) -> RunReport:
     stage_dir = run_dir / STAGE_A
     tasks = plan_tasks(config, cubes, stage_dir)
     logger.info("run %s: %d cubes x %d programs", run_dir, len(cubes), len(config.programs))
-    manifest = Manifest(
-        stage_dir / "manifest.json",
-        {
-            **manifest_header(argv, _executables(config)),
+    header = manifest_header(argv, _executables(config))
+    outcomes: list[CubeOutcome] = []
+    pending = list(tasks)
+    if previous is None:
+        content: dict[str, Any] = {
+            **header,
             "inputs": _inputs(config, cubes),
             "cubes": [],
             "results": [],
-        },
-    )
-
-    outcomes: list[CubeOutcome] = []
+        }
+    else:  # resume: keep the cubes with a checkpoint and their outcomes
+        done = {task.label for task in tasks if task.table.is_file()}
+        pending = [task for task in tasks if task.label not in done]
+        outcomes = [
+            CubeOutcome(**c)
+            for c in previous.get("cubes", [])
+            if f"{c['galaxy']} {c['filter']} {c['program']}" in done
+        ]
+        content = {**previous, "status": "running", "finished_utc": None}
+        content["resumed"] = [*previous.get("resumed", []), {
+            "utc": header["started_utc"], "command": header["command"],
+            "git_commit": header["git_commit"], "git_dirty": header["git_dirty"],
+            "kept": len(tasks) - len(pending), "pending": len(pending),
+        }]  # fmt: skip
+        content["cubes"] = [asdict(o) for o in outcomes]
+        if header["git_commit"] != previous.get("git_commit"):
+            logger.warning("resuming with another code commit (%s, the run started with %s)",
+                           header["git_commit"], previous.get("git_commit"))  # fmt: skip
+        logger.info("resuming %s: %d cubes done, %d to run", run_dir, len(tasks) - len(pending),
+                    len(pending))  # fmt: skip
+    manifest = Manifest(stage_dir / "manifest.json", content)
 
     def on_done(outcome: CubeOutcome) -> None:
         outcomes.append(outcome)
@@ -298,8 +356,9 @@ def _run(
         )
 
     try:
-        announce_stage(progress, "A", f"Sérsic fits of the MUSE cubes ({len(tasks)} tasks)")
-        execute(tasks, partial(_stage_a_task, config=config), config.workers, on_done, progress)
+        announce_stage(progress, "A", f"Sérsic fits of the MUSE cubes ({len(pending)} tasks)")
+        execute(pending, partial(_stage_a_task, config=config), config.workers, on_done,
+                progress)  # fmt: skip
     except BaseException:
         manifest.update(status="interrupted", finished_utc=utc_now())
         logger.error("run interrupted; finished cubes are in %s", stage_dir / CHECKPOINTS)
