@@ -1,5 +1,8 @@
-# Every setting with its default (generated: uv run cmod config --defaults > configs/defaults.yaml).
-# Do not edit: the defaults live in cmod.config.RunConfig; a run YAML lists only what changes.
+# Stage A (cmod fit): Sérsic fits of the MUSE cubes.
+# Every setting with its default.
+# Generated: uv run cmod config --defaults --stage A > configs/defaults/A_fit.yaml
+# Do not edit: the defaults live in cmod.config.RunConfig; a run YAML
+# lists only what changes.
 name: run
 raw_dir: data/raw/muse
 runs_dir: runs
@@ -15,8 +18,11 @@ pixel_scale: 0.2
 zeropoint: 25.0
 median_kernel: 3
 inout: true
+centre: anchored
 initial_conditions: isophotes
+initial_fallback: true
 crop_factor: 10
+peak_smoothing: 3.0
 ellipse:
   sma: 50.0
   eps: 0.5
@@ -68,6 +74,8 @@ imfit:
     i_e_low: 1.0
     i_e_offset: 50.0
     r_e: [0.0, 200.0]
+    i_e_factor: null
+    pa_half_width: 90.0
   inout_limits:
     centre_offset: [-1.0, 1.0]
     pa_deg: [1.0, 179.0]
@@ -76,7 +84,10 @@ imfit:
     i_e_low: 1.0
     i_e_offset: 50.0
     r_e: [1.0, 200.0]
+    i_e_factor: null
+    pa_half_width: 90.0
   timeout: 600.0
+  max_threads: 1
   executable: imfit
 redshift_frame: cmb
 cosmology:

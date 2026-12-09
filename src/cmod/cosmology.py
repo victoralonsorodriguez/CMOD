@@ -1,13 +1,13 @@
-"""Cosmology: redshift to physical scale (kpc per arcsec).
+"""Cosmology: redshift to physical scale (kpc per arcsec) and luminosity distance.
 
 The galaxy catalogue gives redshifts, not scales; the scale is computed here with one stated
-cosmology. Which redshift a frame's scale uses depends on whether the frame was resampled:
+cosmology. Which redshift a frame's scale uses depends on where the galaxy is:
 
-- at native resolution (stage A, the cubes as they are; stage B), every pixel still subtends
-  the galaxy's own distance, so every frame uses the galaxy's local redshift;
-- once frames are resampled to the apparent size at their redshift (stage C, not implemented),
-  each frame uses its own redshift, except z = 0, where the scale would collapse to 0
-  (nothing is at z = 0): that frame uses the local redshift.
+- at native resolution (stage A, the cubes as they are), every pixel still subtends the
+  galaxy's own distance, so every frame uses the galaxy's local redshift;
+- once the galaxy is moved to the redshift of a frame (stage B, the synthetic models on a
+  target grid), that frame uses its own redshift; z = 0 has no such counterpart (the scale
+  would collapse to 0) and keeps the local redshift.
 
 Replaces the 2025 code, which computed ``FlatLambdaCDM(H0=70, Om0=0.3)`` at the frame
 redshift and then overwrote it with a per-galaxy table of NED scales for every frame
@@ -31,6 +31,7 @@ __all__ = [
     "Cosmology",
     "RedshiftFrame",
     "kpc_per_arcsec",
+    "luminosity_distance_mpc",
     "scale_redshift",
     "velocity_to_redshift",
 ]
@@ -78,6 +79,17 @@ def kpc_per_arcsec(z: float, cosmology: Cosmology = DEFAULT_COSMOLOGY) -> float:
     if not z > 0:
         raise ValueError(f"the kpc scale needs z > 0, got {z}")
     return float(1 / _model(cosmology).arcsec_per_kpc_proper(z).to_value(u.arcsec / u.kpc))
+
+
+def luminosity_distance_mpc(z: float, cosmology: Cosmology = DEFAULT_COSMOLOGY) -> float:
+    """Luminosity distance at redshift ``z``, in Mpc.
+
+    Raises:
+        ValueError: if ``z <= 0``.
+    """
+    if not z > 0:
+        raise ValueError(f"the luminosity distance needs z > 0, got {z}")
+    return float(_model(cosmology).luminosity_distance(z).to_value(u.Mpc))
 
 
 def velocity_to_redshift(cz_km_s: float) -> float:

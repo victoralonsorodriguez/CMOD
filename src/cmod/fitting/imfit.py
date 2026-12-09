@@ -17,7 +17,15 @@ import numpy as np
 from astropy.io import fits
 from numpy.typing import NDArray
 
-from cmod.fitting.base import FitError, FitResult, SersicModel, format_number, run_tool
+from cmod.fitting.base import (
+    CHAINED,
+    CentreConstraint,
+    FitError,
+    FitResult,
+    SersicModel,
+    format_number,
+    run_tool,
+)
 from cmod.initial_conditions import InitialGuess
 from cmod.isophotes import CentralPeak
 
@@ -54,6 +62,12 @@ class ImfitLimits:
     i_e_low: float = 1
     i_e_offset: float = 50
     r_e: tuple[float, float] = (0, 200)
+    i_e_factor: float | None = None
+    """If set, I_e ranges over ``[I_e / factor, I_e * factor]`` instead of the 2025 limits."""
+    pa_half_width: float | None = None
+    """If set, PA ranges over ``[PA - w, PA + w]`` around the initial value instead of
+    ``pa_deg``. The PA is periodic, so a fixed window such as ``[0, 180]`` cuts through the
+    orientation of galaxies near PA = 0 and pins their fits on its edge."""
 
 
 INOUT_LIMITS = replace(ImfitLimits(), pa_deg=(1, 179), r_e=(1, 200))
@@ -72,71 +86,119 @@ class ImfitSetup:
     gain: float = 4.76
     readnoise: float = 5.0625
     sky: float = 100
+    noise: str | None = None
+    """Sigma image; when given, IMFIT takes the errors from it (no gain, read noise, sky)."""
+    mask: str | None = None
+    """Mask image (non-zero = ignored)."""
+    max_threads: int | None = None
+    """``--max-threads``: IMFIT uses every core by default, which on images of a few hundred
+    pixels is slower than one thread (4 s against 0.9 s per fit on a 301 x 301 plane, 12
+    cores) and oversubscribes the machine when several fits run in parallel. ``None``: the
+    IMFIT default (2025)."""
 
 
 def _range(low: float, high: float) -> str:
     return f"{format_number(low)},{format_number(high)}"
 
 
-def config_text(galaxy: str, model: SersicModel, limits: ImfitLimits | None = None) -> str:
-    """Content of an IMFIT configuration file with one Sérsic component."""
+def config_text(
+    galaxy: str,
+    model: SersicModel,
+    limits: ImfitLimits | None = None,
+    centre: CentreConstraint = CHAINED,
+) -> str:
+    """Content of an IMFIT configuration file with one Sérsic component.
+
+    The centre window follows ``centre`` (:class:`~cmod.fitting.base.CentreConstraint`):
+    around the initial value (2025), around the anchor, or no limits (``free``).
+    """
     if model.i_e is None or model.ellipticity is None:
         raise ValueError("IMFIT needs I_e and the ellipticity of the initial model")
     lim = limits or ImfitLimits()
     x, y = model.x, model.y
-    i_e_high = round(model.i_e + lim.i_e_offset, 3)
+    if lim.i_e_factor is None:
+        i_e_range = _range(lim.i_e_low, round(model.i_e + lim.i_e_offset, 3))
+    else:
+        i_e_range = _range(model.i_e / lim.i_e_factor, model.i_e * lim.i_e_factor)
+    if lim.pa_half_width is None:
+        pa_range = _range(*lim.pa_deg)
+    else:
+        pa_range = _range(model.pa_deg - lim.pa_half_width, model.pa_deg + lim.pa_half_width)
+    bounds = centre.bounds(x, y, lim.centre_offset)
+    if bounds is None:
+        x_line, y_line = f"X0    {format_number(x)}\n", f"Y0    {format_number(y)}\n"
+    else:
+        (x0, x1), (y0, y1) = bounds
+        if not (x0 <= x <= x1 and y0 <= y <= y1):
+            raise ValueError(f"initial centre ({x}, {y}) outside the centre window {bounds}")
+        x_line = f"X0    {format_number(x)}    {_range(x0, x1)}\n"
+        y_line = f"Y0    {format_number(y)}    {_range(y0, y1)}\n"
     return (
         f"# Configuration file for the galaxy {galaxy}\n"
-        f"X0    {format_number(x)}    "
-        f"{_range(x + lim.centre_offset[0], x + lim.centre_offset[1])}\n"
-        f"Y0    {format_number(y)}    "
-        f"{_range(y + lim.centre_offset[0], y + lim.centre_offset[1])}\n"
+        f"{x_line}"
+        f"{y_line}"
         "FUNCTION Sersic\n"
-        f"PA    {format_number(model.pa_deg)}    {_range(*lim.pa_deg)}\n"
+        f"PA    {format_number(model.pa_deg)}    {pa_range}\n"
         f"ell    {format_number(model.ellipticity)}    {_range(*lim.ellipticity)}\n"
         f"n    {format_number(model.n)}    {_range(*lim.n)}\n"
-        f"I_e    {format_number(model.i_e)}    {_range(lim.i_e_low, i_e_high)}\n"
+        f"I_e    {format_number(model.i_e)}    {i_e_range}\n"
         f"r_e    {format_number(model.r_e)}    {_range(*lim.r_e)}\n"
     )
 
 
-def inout_start(previous: SersicModel) -> SersicModel:
+def inout_start(previous: SersicModel, pa_guard: bool = True) -> SersicModel:
     """Initial model for frame k+1 from the best fit of frame k, with the 2025 guards.
 
     The 2025 code nudged values that sat at or below the lower limits: ``I_e <= 1`` gets +20,
-    ``PA <= 1`` becomes 2 and ``r_e <= 1`` becomes 2.
+    ``PA <= 1`` becomes 2 and ``r_e <= 1`` becomes 2. The upper PA limit had no guard, so a z=0
+    fit that ended on PA = 180 (the z=0 upper limit) made every later frame fail, its start
+    being outside the z > 0 range ``[1, 179]``; ``PA >= 179`` now becomes 178, the mirror of
+    the lower guard. Without ``pa_guard`` (a PA window around the start, ``pa_half_width``)
+    the PA is kept as it is.
     """
     if previous.i_e is None:
         raise ValueError("the previous IMFIT model has no I_e")
     return replace(
         previous,
         i_e=previous.i_e + 20 if previous.i_e <= 1 else previous.i_e,
-        pa_deg=2 if previous.pa_deg <= 1 else previous.pa_deg,
+        pa_deg=_guard_pa(previous.pa_deg) if pa_guard else previous.pa_deg,
         r_e=2 if previous.r_e <= 1 else previous.r_e,
     )
+
+
+def _guard_pa(pa_deg: float) -> float:
+    return 2 if pa_deg <= 1 else 178 if pa_deg >= 179 else pa_deg
 
 
 def command(
     executable: str, image: str, config: str, setup: ImfitSetup, model_out: str, residual_out: str
 ) -> list[str]:
-    """IMFIT command line used in 2025 (``--save-model``/``--save-residual`` included)."""
+    """IMFIT command line (the 2025 one, ``--save-model``/``--save-residual`` included).
+
+    With a sigma image the errors come from it, instead of gain, read noise and sky.
+    """
+    errors = (
+        ["--noise", setup.noise]
+        if setup.noise is not None
+        else ["--gain", format_number(setup.gain), "--readnoise", format_number(setup.readnoise),
+              "--sky", format_number(setup.sky)]
+    )  # fmt: skip
+    mask = ["--mask", setup.mask] if setup.mask is not None else []
+    threads = [] if setup.max_threads is None else ["--max-threads", str(setup.max_threads)]
     return [
         executable,
         image,
         "-c",
         config,
-        "--gain",
-        format_number(setup.gain),
-        "--readnoise",
-        format_number(setup.readnoise),
-        "--sky",
-        format_number(setup.sky),
+        *errors,
+        *mask,
         "--psf",
         setup.psf,
         "--save-model",
         model_out,
         "--save-residual",
         residual_out,
+        *threads,
     ]
 
 
@@ -249,8 +311,9 @@ class ImfitBackend:
         )
 
     def next_model(self, previous: SersicModel) -> SersicModel:
-        """Previous best fit with the 2025 guards (:func:`inout_start`)."""
-        return inout_start(previous)
+        """Previous best fit with the 2025 guards (:func:`inout_start`; no PA guard with a PA
+        window around the start)."""
+        return inout_start(previous, pa_guard=self.inout_limits.pa_half_width is None)
 
     def fit(
         self,
@@ -259,11 +322,12 @@ class ImfitBackend:
         start: SersicModel,
         first: bool,
         workdir: Path,
+        centre: CentreConstraint = CHAINED,
     ) -> FitResult:
         """Write the frame and configuration to ``workdir`` and run IMFIT."""
         fits.writeto(workdir / FRAME_NAME, frame, header=header)
         limits = self.first_limits if first else self.inout_limits
-        (workdir / CONFIG_NAME).write_text(config_text(self.galaxy, start, limits))
+        (workdir / CONFIG_NAME).write_text(config_text(self.galaxy, start, limits, centre))
         return run_imfit(
             workdir,
             FRAME_NAME,

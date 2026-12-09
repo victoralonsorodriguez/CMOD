@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from cmod.fitting import FitError, FitResult, SersicModel
+from cmod.fitting import CentreConstraint, FitError, FitResult, SersicModel
+from cmod.fitting.base import CHAINED
 from cmod.initial_conditions import InitialGuess
 from cmod.isophotes import CentralPeak, EllipseFitSettings
 
@@ -55,6 +56,7 @@ class FakeBackend:
     name: str = "fake"
     padding_value: float = math.nan
     calls: list[tuple[SersicModel, bool, Path]] = field(default_factory=list)
+    centres: list[CentreConstraint] = field(default_factory=list)
     frames_seen: list[np.ndarray] = field(default_factory=list)
 
     def first_model(
@@ -80,9 +82,11 @@ class FakeBackend:
         start: SersicModel,
         first: bool,
         workdir: Path,
+        centre: CentreConstraint = CHAINED,
     ) -> FitResult:
         index = len(self.calls)
         self.calls.append((start, first, workdir))
+        self.centres.append(centre)
         self.frames_seen.append(frame)
         assert (workdir / "psf.fits").is_file()
         if index in self.fail_at:

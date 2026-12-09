@@ -1,0 +1,6 @@
+# Stage B on every filter of a stage-A run (cmod synthetic RUN configs/B_synthetic/all_filters.yaml).
+# Each filter is observed with its target of cmod/data/telescopes.yaml (placeholder values:
+# JWST NIRCam, Euclid VIS/NISP, HST ACS/WFPC2, SDSS and UKIDSS for Johnson).
+background: {kind: gaussian, sigma: 0.001}
+workers: 10
+csv: true

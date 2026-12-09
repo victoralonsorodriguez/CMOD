@@ -16,7 +16,15 @@ import numpy as np
 from astropy.io import fits
 from numpy.typing import NDArray
 
-from cmod.fitting.base import FitError, FitResult, SersicModel, format_number, run_tool
+from cmod.fitting.base import (
+    CHAINED,
+    CentreConstraint,
+    FitError,
+    FitResult,
+    SersicModel,
+    format_number,
+    run_tool,
+)
 from cmod.initial_conditions import InitialGuess
 from cmod.isophotes import CentralPeak
 from cmod.photometry import counts_to_magnitude
@@ -61,17 +69,33 @@ class GalfitConstraints:
     pa_deg: tuple[float, float] = (-90.0, 90.0)
 
 
-def constraints_text(constraints: GalfitConstraints | None = None) -> str:
-    """Content of the GALFIT constraints file (same lines as the 2025 file)."""
+def constraints_text(
+    constraints: GalfitConstraints | None = None, centre: CentreConstraint = CHAINED
+) -> str:
+    """Content of the GALFIT constraints file (same lines as the 2025 file when chained).
+
+    ``chained`` writes the centre window relative to the initial value (``1 x -1 1``);
+    ``anchored`` writes it as an absolute range around the anchor (``1 x 167 to 169``);
+    ``free`` leaves the centre out.
+    """
     c = constraints or GalfitConstraints()
+    if centre.mode == "chained":
+        centre_lines = (
+            f"1 x {c.centre_offset[0]} {c.centre_offset[1]}  \n"
+            f"1 y {c.centre_offset[0]} {c.centre_offset[1]}  \n"
+        )
+    elif (bounds := centre.bounds(0.0, 0.0, c.centre_offset)) is None:  # free
+        centre_lines = ""
+    else:  # anchored: the bounds do not depend on the initial value
+        (x0, x1), (y0, y1) = bounds
+        centre_lines = f"1 x {x0} to {x1}  \n1 y {y0} to {y1}  \n"
     return (
         "# Component   parameter   constraint  (Optional and written with #)Commentary\n"
         "# operation values \n"
         f"1 n {c.n[0]} to {c.n[1]} #polis email correction \n"
         f"1 re {c.r_e[0]} to {c.r_e[1]}  \n"
         f"1 mag {c.magnitude_offset[0]} {c.magnitude_offset[1]}  \n"
-        f"1 x {c.centre_offset[0]} {c.centre_offset[1]}  \n"
-        f"1 y {c.centre_offset[0]} {c.centre_offset[1]}  \n"
+        f"{centre_lines}"
         f"1 q {c.axis_ratio[0]} to {c.axis_ratio[1]} \n"
         f"1 pa {c.pa_deg[0]} to {c.pa_deg[1]}"
     )
@@ -91,8 +115,20 @@ class GalfitSetup:
     """Constraints file name, relative to the working directory."""
 
 
-def feedme_text(input_image: str, output_image: str, setup: GalfitSetup, model: SersicModel) -> str:
-    """Content of a GALFIT input file fitting one Sérsic component, all parameters free."""
+def feedme_text(
+    input_image: str,
+    output_image: str,
+    setup: GalfitSetup,
+    model: SersicModel,
+    *,
+    sigma: str = "none",
+    mask: str = "none",
+) -> str:
+    """Content of a GALFIT input file fitting one Sérsic component, all parameters free.
+
+    ``sigma`` and ``mask`` are file names (``none``: GALFIT makes the sigma image from the
+    data and uses no mask, as in stage A).
+    """
     if model.magnitude is None or model.axis_ratio is None:
         raise ValueError("GALFIT needs the total magnitude and the axis ratio of the model")
     rows, cols = setup.shape
@@ -100,10 +136,10 @@ def feedme_text(input_image: str, output_image: str, setup: GalfitSetup, model: 
         "# IMAGE PARAMETERS\n"
         f" A) {input_image} # Input Data image (FITS file))\n"
         f" B) {output_image} # Name for the output image)\n"
-        " C) none # Noise image name (made from data if blank or 'none')\n"
+        f" C) {sigma} # Noise image name (made from data if blank or 'none')\n"
         f" D) {setup.psf} # Input PSF image and (optional) diffusion kernel\n"
         " E) 1 # PSF oversampling factor relative to data\n"
-        " F) none # Pixel mask (ASCII file or FITS file with non-0 values)\n"
+        f" F) {mask} # Pixel mask (ASCII file or FITS file with non-0 values)\n"
         f" G) {setup.constraints} # Parameter constraint file (ASCII)\n"
         f" H) 1\t\t{cols} 1\t\t{rows} # Image region to fit (xmin xmax ymin ymax)\n"
         f" I) {cols}\t\t{rows} # Size of convolution box (x y)\n"
@@ -232,10 +268,11 @@ class GalfitBackend:
         start: SersicModel,
         first: bool,
         workdir: Path,
+        centre: CentreConstraint = CHAINED,
     ) -> FitResult:
         """Write the frame, constraints and input file to ``workdir`` and run GALFIT."""
         fits.writeto(workdir / FRAME_NAME, frame, header=header)
-        (workdir / CONSTRAINTS_NAME).write_text(constraints_text(self.constraints))
+        (workdir / CONSTRAINTS_NAME).write_text(constraints_text(self.constraints, centre))
         setup = GalfitSetup(
             shape=(int(frame.shape[0]), int(frame.shape[1])),
             zeropoint=self.zeropoint,

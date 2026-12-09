@@ -17,16 +17,20 @@ Project status, code history and known bugs live in the maintainer's notes (outs
 
 1. **Physics is untouchable without approval.** Do not change cosmology, photometric
    conversions, PSF normalisation, resampling or dimming without explaining what changes and why
-   and getting the maintainer's OK. Branch `v2` first **migrates** the physics of the 2025 code;
-   fixes come afterwards, one piece at a time.
+   and getting the maintainer's OK. Stage A **migrated** the physics of the 2025 code (v2.0.0);
+   fixes come one piece at a time, each with its test.
 2. **`legacy/` is read-only.** It is run to produce oracles; it is never fixed. No formatter or
    hook touches it (excluded from ruff, mypy and pre-commit).
 3. **Nothing without a test.** Every migrated function has a test against the legacy output
    (the oracle).
 4. **Data stays out of git.** `data/` and `runs/` are ignored. Only tiny fixtures in
    `tests/data/` are committed. Never delete anything in `data/`.
-5. **Git:** work happens on `v2`; `main` and its tags are left alone. No commit without the
-   maintainer's review; no push, PR or history rewrite without permission.
+5. **Git:** `main` holds the released code (v2.0.0 on). Work happens on a branch from `main`
+   (`feature/<topic>`, `fix/<topic>`), merged through one pull request per milestone with green
+   CI; the maintainer merges, with a merge commit. Releases are `vX.Y.Z` tags (the package
+   version comes from them); milestone tags must not look like versions (e.g. `v2-stage-a`).
+   Tags `v1.x` and the history are never rewritten. No commit without the maintainer's review;
+   no push, PR, tag or release without permission.
 
 ## Stack and conventions
 
@@ -46,29 +50,41 @@ Project status, code history and known bugs live in the maintainer's notes (outs
 
 ## Outputs
 
-`cmod run [CONFIG.yaml ...] [options]` (see `cmod run --help`; settings: defaults, then the
-YAML files, then `--set KEY=VALUE` and the shortcut options). Each run writes to
-`runs/<YYYYmmdd_HHMMSS>_<name>/`:
+One command per stage, each with its own settings (defaults, then the YAML files, then
+`--set KEY=VALUE` and the shortcut options): `cmod fit [CONFIG.yaml ...]` (stage A, a new run),
+`cmod synthetic RUN [CONFIG.yaml ...]` (stage B) and `cmod recover RUN [CONFIG.yaml ...]`
+(stage C) into that run, and `cmod run PIPELINE.yaml` for the stages of a pipeline file
+(`configs/pipeline/`: a `run` section shared by every stage, one section per stage) into one
+run; the command of one stage takes pipeline files too (`run` and its own section). Each run
+`runs/<YYYYmmdd_HHMMSS>_<name>/` has a run log and one folder per stage:
 
 ```
-manifest.json            commit, Python/package/GALFIT/IMFIT versions, inputs (size, date,
+cmod.log                 run log (INFO) of every stage: progress and outcome of every task
+A_fit/manifest.json      commit, Python/package/GALFIT/IMFIT versions, inputs (size, date,
                          md5), outcome of every cube; rewritten as the run progresses
-config.yaml              resolved configuration (after applying defaults)
-cmod.log                 run log (INFO): progress and outcome of every cube, failed fits
-logs/<gal>_<filter>_<program>.log   full log of one cube (DEBUG), library warnings
-checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon as it ends;
+A_fit/config.yaml        resolved configuration (after applying defaults)
+A_fit/logs/<gal>_<filter>_<program>.log   full log of one cube (DEBUG), library warnings
+A_fit/checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon as it ends;
                          removed once results/ is written, kept if the run is interrupted
-results/<gal>.parquet    one table per galaxy: every filter, program, stage and z (+ .csv)
-work/<gal>/<filter>/<program>/   PSF and fit directories of failed fits (all with
-                         keep_workdirs)
+A_fit/results/<gal>.parquet  one table per galaxy: every filter, program, stage and z
+A_fit/work/<gal>/<filter>/<program>/   PSF and fit directories of failed fits
+B_synthetic/             stage B: truth/, synthetic/ (FITS cubes), logs/, manifest, config
+C_recovery/              stage C: results/, figures/, logs/, work/, manifest, config
 ```
 
-`configs/defaults.yaml` is generated (`cmod config --defaults`); run files in `configs/runs/`
-list only what changes.
+`--new-run` writes stage B or C into a new run instead (e.g. another refit of the same cubes).
+`--resume` finishes an interrupted stage in place with its own configuration (`cmod fit
+--resume RUN`, `cmod synthetic RUN --resume`, `cmod recover RUN --resume`, `cmod run --resume
+RUN`).
+
+`configs/defaults/{A_fit,B_synthetic,C_recovery}.yaml` are generated (`cmod config --defaults
+--stage S`); run files in `configs/A_fit/`, `configs/B_synthetic/`, `configs/C_recovery/` and
+`configs/pipeline/` list only what changes.
 
 ## Tests
 
 - `tests/unit/`: fast, no binaries, no heavy data. Run in CI.
+- `tests/integration/`: run GALFIT/IMFIT on small synthetic inputs (skipped without them).
 - `tests/oracle/`: compare against the legacy reference runs stored in `data/oracle/`.
 - Markers `galfit`, `imfit`, `oracle`: skipped automatically when the resource is missing.
 - Marker `slow`: skipped unless `uv run pytest --run-slow` (do it before closing a migration step).
@@ -89,13 +105,14 @@ uv run pytest
 ```
 src/cmod/          package
 tests/unit/        fast tests
+tests/integration/ tests that run GALFIT/IMFIT on synthetic inputs
 tests/oracle/      parity tests against the legacy code
 tests/data/        tiny fixtures (the only FITS files in git)
 configs/           defaults, galaxy table, runs/*.yaml
 legacy/            frozen old code (read-only), see legacy/README.md
 scripts/           utilities (legacy reproduction, oracle comparison)
 data/              ignored: raw/<survey>/ (input cubes), oracle/ (references),
-                   legacy_runs_v1/ (outputs of the v1 code on main)
+                   legacy_runs_v1/ (outputs of the v1 code, tags v1.x)
 runs/              ignored: run outputs
 docs/              documentation and decisions
 ```

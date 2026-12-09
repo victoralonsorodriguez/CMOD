@@ -5,6 +5,10 @@
 #   wavelength: Å, the value used in 2025 (SVO reference wavelength).
 #   label: short name used in the 2025 plots.
 #   system: key of `systems` below.
+#   telescope: target telescope of stages B and C (key of telescopes.yaml); the filter may set
+#     its own psf_fwhm_arcsec, zeropoint and sb_limit (PLACEHOLDERS, see telescopes.yaml).
+#     The Johnson cubes have no single instrument: U V R I are observed as SDSS, J H K as
+#     UKIDSS (SDSS has no near-infrared bands). NIRCam PSF FWHM from JDox (empirical).
 
 systems:
   Euclid: {title: Euclid}
@@ -14,38 +18,38 @@ systems:
   Johnson: {title: SDSS}
 
 filters:
-  EucVISab: {system: Euclid, wavelength: 4970.77, label: IE}
-  EucYab:   {system: Euclid, wavelength: 9381.52, label: YE}
-  EucJab:   {system: Euclid, wavelength: 11522.58, label: JE}
-  EucHab:   {system: Euclid, wavelength: 14971.70, label: HE}
+  EucVISab: {system: Euclid, wavelength: 4970.77, label: IE, telescope: Euclid_VIS}
+  EucYab:   {system: Euclid, wavelength: 9381.52, label: YE, telescope: Euclid_NISP, psf_fwhm_arcsec: 0.46}
+  EucJab:   {system: Euclid, wavelength: 11522.58, label: JE, telescope: Euclid_NISP, psf_fwhm_arcsec: 0.48}
+  EucHab:   {system: Euclid, wavelength: 14971.70, label: HE, telescope: Euclid_NISP, psf_fwhm_arcsec: 0.5}
 
-  F070W: {system: JWST, wavelength: 7039.12, label: F070W}
-  F090W: {system: JWST, wavelength: 9021.53, label: F090W}
-  F115W: {system: JWST, wavelength: 11542.61, label: F115W}
-  F140M: {system: JWST, wavelength: 14053.23, label: F140M}
-  F150W: {system: JWST, wavelength: 15007.44, label: F150W}
-  F162M: {system: JWST, wavelength: 16272.47, label: F162M}
-  F182M: {system: JWST, wavelength: 18451.67, label: F182M}
-  F200W: {system: JWST, wavelength: 19886.48, label: F200W}
-  F210M: {system: JWST, wavelength: 20954.51, label: F210M}
-  F277W: {system: JWST, wavelength: 27617.40, label: F277W}
-  F356W: {system: JWST, wavelength: 35683.62, label: F356W}
-  F444W: {system: JWST, wavelength: 44043.15, label: F444W}
+  F070W: {system: JWST, wavelength: 7039.12, label: F070W, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.03}
+  F090W: {system: JWST, wavelength: 9021.53, label: F090W, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.034}
+  F115W: {system: JWST, wavelength: 11542.61, label: F115W, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.04}
+  F140M: {system: JWST, wavelength: 14053.23, label: F140M, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.048}
+  F150W: {system: JWST, wavelength: 15007.44, label: F150W, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.05}
+  F162M: {system: JWST, wavelength: 16272.47, label: F162M, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.055}
+  F182M: {system: JWST, wavelength: 18451.67, label: F182M, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.062}
+  F200W: {system: JWST, wavelength: 19886.48, label: F200W, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.066}
+  F210M: {system: JWST, wavelength: 20954.51, label: F210M, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.071}
+  F277W: {system: JWST, wavelength: 27617.40, label: F277W, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.092}
+  F356W: {system: JWST, wavelength: 35683.62, label: F356W, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.116}
+  F444W: {system: JWST, wavelength: 44043.15, label: F444W, telescope: JWST_NIRCam, psf_fwhm_arcsec: 0.145}
 
-  HSTF300W: {system: HST, wavelength: 2984.47, label: F300W}
-  HSTF435W: {system: HST, wavelength: 4323.09, label: F435W}
-  HSTF450W: {system: HST, wavelength: 4556.22, label: F450W}
-  HSTF475W: {system: HST, wavelength: 4775.73, label: F475W}
-  HSTF555W: {system: HST, wavelength: 5355.74, label: F555W}
-  HSTF569W: {system: HST, wavelength: 5644.08, label: F569W}
-  HSTF606W: {system: HST, wavelength: 5887.08, label: F606W}
-  HSTF791W: {system: HST, wavelength: 7875.56, label: F791W}
-  HSTF814W: {system: HST, wavelength: 8039.03, label: F814W}
+  HSTF300W: {system: HST, wavelength: 2984.47, label: F300W, telescope: HST_WFPC2, zeropoint: 19.4, psf_fwhm_arcsec: 0.16, sb_limit: 24.5}
+  HSTF435W: {system: HST, wavelength: 4323.09, label: F435W, telescope: HST_ACS, zeropoint: 25.66, psf_fwhm_arcsec: 0.09}
+  HSTF450W: {system: HST, wavelength: 4556.22, label: F450W, telescope: HST_WFPC2, zeropoint: 21.9}
+  HSTF475W: {system: HST, wavelength: 4775.73, label: F475W, telescope: HST_ACS, zeropoint: 26.06, psf_fwhm_arcsec: 0.09}
+  HSTF555W: {system: HST, wavelength: 5355.74, label: F555W, telescope: HST_ACS, zeropoint: 25.72, psf_fwhm_arcsec: 0.09}
+  HSTF569W: {system: HST, wavelength: 5644.08, label: F569W, telescope: HST_WFPC2, zeropoint: 22.2}
+  HSTF606W: {system: HST, wavelength: 5887.08, label: F606W, telescope: HST_ACS, zeropoint: 26.49, psf_fwhm_arcsec: 0.09}
+  HSTF791W: {system: HST, wavelength: 7875.56, label: F791W, telescope: HST_WFPC2, zeropoint: 21.5, psf_fwhm_arcsec: 0.18}
+  HSTF814W: {system: HST, wavelength: 8039.03, label: F814W, telescope: HST_ACS, zeropoint: 25.94, psf_fwhm_arcsec: 0.1}
 
-  Uve: {system: Johnson, wavelength: 3511.89, label: U}
-  Vve: {system: Johnson, wavelength: 5501.40, label: V}
-  Rve: {system: Johnson, wavelength: 6819.05, label: R}
-  Ive: {system: Johnson, wavelength: 8657.44, label: I}
-  Jve: {system: Johnson, wavelength: 12317.30, label: J}
-  Hve: {system: Johnson, wavelength: 16396.38, label: H}
-  Kve: {system: Johnson, wavelength: 21735.85, label: K}
+  Uve: {system: Johnson, wavelength: 3511.89, label: U, telescope: SDSS, psf_fwhm_arcsec: 1.5, sb_limit: 24.5}
+  Vve: {system: Johnson, wavelength: 5501.40, label: V, telescope: SDSS, psf_fwhm_arcsec: 1.4}
+  Rve: {system: Johnson, wavelength: 6819.05, label: R, telescope: SDSS, psf_fwhm_arcsec: 1.3}
+  Ive: {system: Johnson, wavelength: 8657.44, label: I, telescope: SDSS, psf_fwhm_arcsec: 1.2, sb_limit: 25.0}
+  Jve: {system: Johnson, wavelength: 12317.30, label: J, telescope: UKIDSS, sb_limit: 23.5}
+  Hve: {system: Johnson, wavelength: 16396.38, label: H, telescope: UKIDSS, sb_limit: 23.0}
+  Kve: {system: Johnson, wavelength: 21735.85, label: K, telescope: UKIDSS, sb_limit: 22.5}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,13 +17,15 @@ from cmod.config import (
     parse_override,
 )
 from cmod.cosmology import Cosmology
+from cmod.defaults import stage_defaults, stage_model
 from cmod.fitting.galfit import GalfitBackend
-from cmod.fitting.imfit import INOUT_LIMITS, ImfitBackend
+from cmod.fitting.imfit import INOUT_LIMITS, ImfitBackend, ImfitLimits
 from cmod.isophotes import EllipseFitSettings
 from cmod.pipeline import CubeSettings
 from cmod.psf import MoffatPsf
+from cmod.stages import STAGE_DIRS, STAGES, Stage
 
-DEFAULTS_FILE = Path(__file__).parents[2] / "configs" / "defaults.yaml"
+DEFAULTS_DIR = Path(__file__).parents[2] / "configs" / "defaults"
 
 
 def _yaml(path: Path, text: str) -> Path:
@@ -33,14 +36,35 @@ def _yaml(path: Path, text: str) -> Path:
 def test_defaults_reproduce_the_2025_runs() -> None:
     config = load_config()
     assert config == RunConfig()
-    assert config.cube_settings("M84") == CubeSettings()  # the pipeline's own 2025 defaults
+    settings = config.cube_settings("M84")
+    # the pipeline's own defaults, plus the catalogue values as the fallback of the isophotes
+    assert replace(settings, fallback_guess=None) == CubeSettings()
+    assert settings.fallback and settings.fallback_guess is not None
+    g = settings.fallback_guess
+    assert (g.sersic_re, g.sersic_n, g.axis_ratio, g.pa_deg) == (60, 3.0, 0.81, -52)
     assert config.psf == MoffatPsf()
     assert config.cosmology == Cosmology(h0=70, omega_m=0.3)
-    assert config.imfit.inout_limits == INOUT_LIMITS
+    # 2025 limits except the PA window, ±90 deg around the start
+    assert config.imfit.inout_limits == replace(INOUT_LIMITS, pa_half_width=90)
+    assert config.imfit.first_limits == ImfitLimits(pa_half_width=90)
+    assert config.backend("imfit", "M84").inout_limits.pa_half_width == 90  # type: ignore[attr-defined]
+    assert config.backend("imfit", "M84").setup.max_threads == 1  # type: ignore[attr-defined]
 
 
-def test_configs_defaults_yaml_is_in_sync() -> None:
-    assert yaml.safe_load(DEFAULTS_FILE.read_text()) == yaml.safe_load(dump_config(RunConfig()))
+@pytest.mark.parametrize("stage", STAGES)
+def test_configs_defaults_files_are_in_sync(stage: Stage) -> None:
+    assert (DEFAULTS_DIR / f"{STAGE_DIRS[stage]}.yaml").read_text() == stage_defaults(stage)
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_stage_defaults_load_back_into_their_models(stage: Stage) -> None:
+    model = stage_model(stage)
+    assert model.model_validate(yaml.safe_load(stage_defaults(stage))) == model()
+
+
+def test_stage_defaults_rejects_unknown_stage() -> None:
+    with pytest.raises(ValueError, match="unknown stage"):
+        stage_defaults("D")  # type: ignore[arg-type]
 
 
 def test_dump_round_trips() -> None:

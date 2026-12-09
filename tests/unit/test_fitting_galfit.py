@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from astropy.io import fits
 
-from cmod.fitting import FitError, SersicModel, galfit
+from cmod.fitting import CentreConstraint, FitError, SersicModel, galfit
 from cmod.fitting.base import format_number
 from cmod.initial_conditions import manual_guess
 from cmod.isophotes import CentralPeak
@@ -180,3 +180,13 @@ def test_sersic_model_str_is_aligned_and_shows_the_parametrisation_in_use() -> N
     assert [m.start() for m in re.finditer("=", galfit_text)] == [
         m.start() for m in re.finditer("=", imfit_text)
     ]  # same columns for both programs
+
+
+def test_constraints_text_centre_modes() -> None:
+    anchored = galfit.constraints_text(None, CentreConstraint("anchored", (168.0, 153.0)))
+    lines = anchored.splitlines()
+    assert "1 x 167.0 to 169.0  " in lines
+    assert "1 y 152.0 to 154.0  " in lines
+    free = galfit.constraints_text(None, CentreConstraint("free")).splitlines()
+    assert not [line for line in free if line.startswith(("1 x", "1 y"))]
+    assert "1 n 0.6 to 6 #polis email correction " in free  # the rest is unchanged

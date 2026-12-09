@@ -12,6 +12,7 @@ from cmod.cosmology import (
     SPEED_OF_LIGHT_KM_S,
     Cosmology,
     kpc_per_arcsec,
+    luminosity_distance_mpc,
     scale_redshift,
     velocity_to_redshift,
 )
@@ -76,3 +77,16 @@ def test_scale_redshift_rejects_bad_redshifts() -> None:
         scale_redshift(0.05, 0.0, resampled=False)
     with pytest.raises(ValueError, match="frame"):
         scale_redshift(-0.05, 0.0045, resampled=True)
+
+
+@pytest.mark.parametrize("z", [0.0073, 1.0, 5.4])
+def test_luminosity_distance_matches_the_integral(z: float) -> None:
+    cosmology = Cosmology(h0=67.8, omega_m=0.308)
+    integral, _ = quad(lambda x: 1 / math.sqrt(0.308 * (1 + x) ** 3 + 0.692), 0, z)
+    by_hand = SPEED_OF_LIGHT_KM_S / 67.8 * integral * (1 + z)
+    assert luminosity_distance_mpc(z, cosmology) == pytest.approx(by_hand, rel=1e-6)
+
+
+def test_luminosity_distance_needs_a_positive_redshift() -> None:
+    with pytest.raises(ValueError, match="z > 0"):
+        luminosity_distance_mpc(0.0)

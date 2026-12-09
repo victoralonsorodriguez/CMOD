@@ -4,6 +4,12 @@ Confirmed bugs and open questions are tracked in the maintainer's project status
 
 Found during the migration:
 
+- **[DECIDED 2026-12-09: `imfit.max_threads: 1`] IMFIT on every core was slower.** IMFIT
+  uses every core by default; on a 301 × 301 synthetic plane (12 cores) one fit took 4.0 s
+  against 0.9 s with `--max-threads 1` (0.5 s with 2), and with 6 workers the machine was
+  oversubscribed (13 s per plane in stage C of NGC3393 F277W). Stage A and C now pass
+  `--max-threads 1` (`imfit.max_threads`, `imfit_max_threads` of stage C; `null` is 2025). Only
+  the speed changes (the 2025 oracles still pass).
 - The 2025 IMFIT runs use `--gain 4.76 --readnoise 5.0625 --sky 100`, hard-coded. Check where
   these values come from and whether they make sense for noiseless synthetic cubes.
 - **[FIXED 2026-11-19 in `initial_conditions.photutils_to_fit_pa`] Initial PA is converted twice.** `py_analysis.py` takes the mean isophote `pa` column (already
@@ -53,6 +59,50 @@ Found during the migration:
   Without inout every frame restarts from that centre, so y stays at 159.0 at every z. Now
   written as (177, 159): both programs reach y = 159.67 at z = 0, inside the limits, with or
   without inout. The ±1 px limit itself is intended (same galaxy in every frame).
+- **[DECIDED 2026-12-08: `centre: anchored` by default] The ±1 px window followed the inout
+  chain.** 2025 measured the window from each frame's start, the previous best fit, so the
+  centre could move one pixel per frame. In IC719 (run of 2026-12-08, all filters) the fitted
+  centre drifted up to 90 px (GALFIT) and 56 px (IMFIT) in the blue filters (F070W, F090W,
+  EucVISab, HST F435W-F814W) and ≤ 2 px from F200W on. The galaxy does not move: the light
+  centroid within 20 px of the nucleus stays within 2 px at every z. What changes in the blue
+  filters at high z (rest-frame UV) is the light distribution: the nucleus loses its contrast
+  (F070W: 17.3 → 23.6 mag/arcsec² at the centre from z = 0 to 3.2, while the outskirts fade
+  about 3 mag less) and the light becomes lopsided (59 % of the flux on one side of the minor
+  axis at z = 3.2). A single Sérsic with a free centre then sits 85 px from the nucleus
+  (F070W z = 3.2: n = 5.5, R_e = 336 px, χ²ν 0.515) against n = 1.8, R_e = 281 px and χ²ν 0.536
+  with the centre on the nucleus; the chained window walks there one pixel per frame. The
+  stage-A parameters of those frames described the asymmetry, not the galaxy, and the truth
+  table inherited them (but injects the model centred). `centre: anchored` keeps the window
+  around the z = 0 centre; `chained` and `free` stay available. **Open (Polis):** at those z
+  the filters sample rest-frame wavelengths below the MUSE range (< 4750 Å), so this light
+  comes from the population-synthesis fits; the large low-S/N Voronoi cells of the outskirts
+  brighten most relative to the nucleus (−3.4 mag against −1.1 for single-spaxel cells in
+  F070W at z = 3.2). Is the UV asymmetry real or an extrapolation artefact?
+- **[DECIDED 2026-12-08: `peak_smoothing: 3` by default] The z = 0 centre could be a knot.**
+  The z = 0 centre (the anchor of `centre: anchored`) was the brightest pixel of the central
+  region. In IC719 HSTF300W (rest-frame 3000 Å already at z = 0) a knot 37 px from the
+  nucleus is brighter pixel by pixel; with the 2025 lookup of the first pixel with that value
+  (Voronoi cells and the median filter repeat values) it even ended one pixel outside the
+  central region. Same in ESO498G05 HSTF300W (13 px) and HSTF555F814 (92 px), and M84 Uve
+  (4.5 px). The maximum after a Gaussian smoothing of sigma 3 px finds the nucleus in all of
+  them and agrees within 1 px with the brightest pixel in the other 290 cubes of the 15
+  galaxies (sigma 5 px gives the same). Ties go to the pixel closest to the image centre.
+  IC719 HSTF300W still fails: with the right centre the isophotes do not converge either (a
+  flat, speckled disc without a nucleus). NGC1440 EucHab is corrupt (values of
+  0.3 mag/arcsec², i.e. ~3e8 counts per pixel): to be reported to Polis.
+- **[DECIDED 2026-12-08: IMFIT PA window ±90° around the start by default] The fixed 2025 PA
+  window cut through galaxies near PA = 0.** 2025 limited the IMFIT PA to `[0, 180]` at z = 0
+  and `[1, 179]` after, and only nudged a start at the lower edge (`PA <= 1` → 2). In NGC3393
+  F070W (run of 2026-12-08, all filters) the z = 0 fit ended on PA = 180, the edge of the
+  z = 0 window, and all 108 later frames failed (IMFIT refuses a start outside `[1, 179]`).
+  The other filters give PA ≈ −9° to −21° (159°–171°), so the window edge sits next to the
+  galaxy's orientation; with only a mirrored upper guard (`PA >= 179` → 178, kept for
+  `pa_half_width: null`) the frames ran but the PA stayed on the edge in 106 of 109. The PA is
+  periodic: `pa_half_width: 90` lets it range over ±90° around each start, which never cuts
+  through an orientation; the table folds it into [−90, 90). Stage C already used a wide
+  window (`[-180, 360]`). GALFIT does not have the issue: it wraps the PA across ±90 by
+  itself (a galaxy at 92° = −88° started at 80° is found at −88° with the 2025 constraint
+  `[-90, 90]`; `tests/integration/test_centre_modes.py`), so its constraint is unchanged.
 - The `-hr` command-line switch of `py_initial_condition.py` (keep every other isophote in the
   bulge fit) was not used in the 2025 runs and is not migrated.
 - **GALFIT parameters flagged with `*`** (problems such as hitting a constraint) were set to
@@ -69,9 +119,10 @@ Found during the migration:
   ~1e-6) give R_e = 100.0 px (the upper limit of the profile fit) and n = 2.25. GALFIT and
   IMFIT still converge to the same fit (ΔR_e ≈ 1e-3 px), but the bulge/disk decomposition
   is ill-conditioned (see also `sigma = ln(err)`). Revisit with the initial-geometry item.
-- **kpc scale with resampling.** `r_e_kpc` uses the constant local kpc/arcsec of each galaxy
-  (`cmod/data/galaxies.yaml`, the 2025 table). When the resize/resampling stage (C) is
-  implemented, the scale must follow the resolution of each frame (maintainer, 2026-11-20).
+- **kpc scale of the injected models.** Stage A uses the constant local kpc/arcsec of each
+  galaxy (the frames keep the galaxy's own distance). Stage B converts `r_e_kpc` to the
+  target grid with the scale at each frame's own z (`kpc_per_arcsec(z)`); see
+  [injection.md](injection.md).
 - The 2025 plots titled the Johnson U–K filters "SDSS" (`cmod/data/filters.yaml`, system
   `Johnson`); check whether that title is intended.
 - **Source of the kpc/arcsec scales (found 2026-11-20).** The 2025 table is NED's
@@ -94,8 +145,8 @@ Found during the migration:
   decided with the tutors (M84: 0.070 vs 0.093 kpc/arcsec with the default cosmology).
   Implemented in `cmod.cosmology` (`kpc_per_arcsec`, `scale_redshift`); the catalogue keeps
   `z_helio` and `cz_cmb`, no scales. The frame z applies
-  only where the frame is resampled to that z (stage C); at native resolution (stages A, B)
-  the pixels still subtend the galaxy's own distance, so the local scale is the right one.
+  only where the galaxy is moved to that z (stage B); at native resolution (stage A) the
+  pixels still subtend the galaxy's own distance, so the local scale is the right one.
 
 - The mean outer PA is a plain mean; it breaks if the PAs straddle the 0/180 wrap. Use a
   circular mean of `2·PA`.
@@ -124,12 +175,69 @@ Not migrated yet, must come back:
   parts of `py_isophote_fitting.py` and `py_initial_condition.py`) took a lot of work and have
   to be reproduced as a separate `cmod plot <run>` that reads the results table.
 
-## Stage C (resize to the apparent size at z): agreed so far (maintainer, 2026-11-20)
+## Stages B and C (synthetic injection and recovery): before any scientific result
 
-- Optional, independent of the median filter, the inout chain and the initial conditions;
-  without it every frame keeps the original size (stage A).
-- Without inout, each frame starts from the z = 0 initial conditions rescaled analytically to
-  its z (R_e and centre by the resize factor), not from the unscaled z = 0 values.
-- Everything that depends on the resize (PSF of the resized frames, flux conservation of the
-  resampling, the resize factor itself, median filter before or after) is designed when
-  stage C is implemented. The kpc scale is ready (`cosmology.scale_redshift`).
+Decided with the maintainer on 2026-12-08: the image resize of the former stage C is
+**abandoned**; the galaxies are moved to higher z as Sérsic models on a target telescope grid
+([injection.md](injection.md)). The values below are approved only for the proof of concept;
+each is configurable, recorded in the manifest and must be reviewed before any scientific
+result. Not to be solved during the implementation.
+
+1. **Polychronis' convention when shifting the spectrum** (amplitude and (1 + z) factor, f_λ
+   or f_ν). The magnitude law depends on it; provisional:
+   `m(z) = m_A(z) + 5 log10[D_L(z)/D_L(z_loc)] − 2.5 log10[(1 + z)/(1 + z_loc)]`, or `none`.
+2. **Photometric system of each cube** (`ab`, `ve` = Vega, and no suffix for JWST/HST: to be
+   confirmed).
+3. **Local redshift**: heliocentric, CMB frame or a redshift-independent distance.
+4. **MUSE PSF of stage A** (representativeness, variation with wavelength). Provisional: the
+   stacked MUSE PSF, not the Moffat used for parity.
+5. **Target PSF** (STPSF or empirical from the mosaic) and its sampling. Provisional: Gaussian,
+   FWHM per filter (`cmod/data/filters.yaml`, else its telescope's; NIRCam: JDox values,
+   0.030–0.145″).
+6. **Target pixel scale and zeropoint** of every filter (`cmod/data/telescopes.yaml` and
+   the `telescope` of each filter in `filters.yaml`,
+   2026-12-09): **placeholders** to be replaced with the real mosaics. NIRCam 0.03″ in every
+   filter (the native LW scale is 0.063″), Euclid MER 0.1″ (NISP native 0.3″), HST ACS 0.05″,
+   WFPC2 0.1″ (zeropoints approximate), SDSS 0.396″ for Johnson U–I and UKIDSS 0.4″ for
+   Johnson J–K (SDSS has no near-infrared bands; is UKIDSS the right choice?).
+7. **Background**: field, selection of the cutouts, correlated noise of the drizzled mosaics,
+   and the Poisson noise of the galaxy itself (not added). Provisional: Gaussian white noise,
+   then cutouts of a real mosaic.
+8. **Formal criterion of a failed fit and of the limiting z**; afterwards, Fernando's fixed-n
+   strategy.
+9. **Hypotheses of the method**: one Sérsic component, no substructure, extrapolated beyond the
+   MUSE field, no evolution of the stellar populations.
+10. **Number of realizations and error bars**; Euclid and HST filters with their own
+    backgrounds and PSFs. Default: 1 realization per z, every frame; the proof of concept
+    uses 5 at z = 0.5, 1 and 2. Final results need of the order of 20–50 per z (fewer if many
+    z are used).
+11. **Inverse crime.** In a chain the same program renders and refits the model with the same
+    Sérsic definition, so the noiseless loop is optimistic. Possible check: render with one
+    program and refit with the other, as a diagnostic outside the pipeline.
+12. **Johnson filters (`*ve` cubes)**: observed as SDSS (U V R I) and UKIDSS (J H K) in the
+    placeholder catalogue; to be confirmed.
+13. **Refit settings**: blind start from the image moments by default (or isophotes, the
+    perturbed truth, or an inout chain across z), and constraints wider than those of stage
+    A; values to be justified, and the four starts compared. Provisional
+    (`cmod.recovery.refit`): centre ±3 px and magnitude ±3 of the start, n 0.2–8, R_e
+    0.3–1000 px, q ≥ 0.02 (IMFIT: ellipticity ≤ 0.98, I_e within ×1000 of the start).
+14. **Frames not injected**: failed stage-A fit or suspect parameters. A parameter on a limit
+    of the stage-A fit (`on_limit` column) is injected by default since 2026-12-09
+    (`on_limit: inject`; `skip` before): in NGC3393 GALFIT n = 6 in 488 of 1853 frames and
+    IMFIT ellipticity = 0.05 in 618 would otherwise be lost. Decide with more cubes whether
+    those recoveries are kept, flagged or dropped, or whether the stage-A limit of n widens.
+15. **Size of the synthetic image.** The model is truncated at the image edges (301 px: n = 4
+    with R_e = 16.6 px loses 3 % of its light). Check that the image is large enough at
+    every z, or size it from R_e and n.
+16. **Size of the galaxy seen by MUSE.** Stage A fits the part of the galaxy inside the MUSE
+    field: M84 gets R_e ≈ 1.6–2.5 kpc, well below its catalogued size. The injected model is
+    that inner part, not the whole galaxy; state it, or compare with the literature R_e.
+17. **Noise level of the Gaussian background.** `sigma` is arbitrary until the real mosaic
+    (the demo uses 0.01 counts: M84 at z = 4.25 has a peak S/N ≈ 5). Calibrate it with the
+    depth of the target field. Default lowered to 0.001 counts/pixel on 2026-12-08: with 0.01
+    the IC719 run (all filters) lost the galaxy from magnitude ~27-28 on (a mag-29.7 Sérsic
+    with R_e = 15 px and q = 0.3 has S/N ≈ 0.8 within R_e; ≈ 8 with 0.001), so a quarter of the
+    GALFIT recoveries collapsed to R_e ≈ 0.3 px. Still arbitrary: a pipeline choice. With the
+    telescope catalogue (2026-12-09) the same sigma in counts means a different depth in each
+    telescope (other zeropoints and pixel scales); `background.kind: depth` derives sigma from
+    the catalogue's 1σ surface-brightness limit (placeholders). Decide which is the default.

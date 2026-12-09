@@ -5,15 +5,17 @@ Migrated from ``galfit_create_dataframe``/``imfit_create_dataframe`` in
 
 - one table per galaxy with every filter, program and stage, keys as columns (2025 wrote one
   CSV per filter and program); the filter's photometric system and wavelength are columns;
-- GALFIT and IMFIT share the same columns (``magnitude`` is empty for IMFIT, ``i_e`` for
-  GALFIT; both ``axis_ratio`` and ``ellipticity`` are filled);
+- GALFIT and IMFIT share the same columns: GALFIT fits the total ``magnitude``, IMFIT the
+  surface brightness ``i_e`` at R_e, and the other one is derived from the Sérsic integral
+  (``F = 2 pi q R_e^2 I_e n e^{b_n} b_n^{-2n} Gamma(2n)``, :func:`sersic_total_flux`) with no
+  error (``*_err`` NaN); both ``axis_ratio`` and ``ellipticity`` are filled;
 - the position angle is folded into [-90, 90) for both programs (2025 stored IMFIT's as
   ``PA - 180``, which matches only for PA > 90);
 - derived values are not rounded (2025 rounded arcsec and kpc to 3 decimals);
 - failed fits are rows with ``status = "failed"`` and their error message;
 - the analysis setup is in the rows: ``mode`` (original, medfilt, inout, medinout, as in the
-  bachelor thesis) and ``initial_conditions`` (isophotes or manual), so tables of different
-  runs can be put together;
+  bachelor thesis), ``initial_conditions`` (isophotes or manual) and ``centre`` (chained,
+  anchored or free; 2025 was chained), so tables of different runs can be put together;
 - each file carries its provenance (code version, commit, input sizes and dates).
 
 The kpc scale is an input of each row; :mod:`cmod.cosmology` says which redshift it comes
@@ -35,6 +37,7 @@ from cmod import catalogs
 from cmod.fitting import FitResult
 from cmod.pipeline import CubeResult, FrameFit
 from cmod.provenance import provenance
+from cmod.synthetic.truth import sersic_i_e, sersic_total_flux
 
 __all__ = [
     "COLUMNS",
@@ -50,12 +53,12 @@ __all__ = [
 PARAMETERS = ("x", "y", "magnitude", "i_e", "r_e", "n", "axis_ratio", "ellipticity", "pa_deg")
 """Fitted parameters; each has a ``<name>_err`` column."""
 
-KEYS = ("galaxy", "filter", "program", "stage", "mode", "initial_conditions", "z")
+KEYS = ("galaxy", "filter", "program", "stage", "mode", "initial_conditions", "centre", "z")
 """Columns that identify a row."""
 
 COLUMNS = (
     "galaxy", "filter", "system", "wavelength", "program", "stage", "mode",
-    "initial_conditions", "z", "status", "error",
+    "initial_conditions", "centre", "z", "status", "error",
     *(c for p in PARAMETERS for c in (p, f"{p}_err")),
     "r_e_arcsec", "r_e_arcsec_err", "kpc_per_arcsec", "r_e_kpc", "r_e_kpc_err",
     "chi2", "chi2_nu", "suspect", "flags", "seconds",
@@ -71,6 +74,7 @@ TEXT_COLUMNS = frozenset(
         "stage",
         "mode",
         "initial_conditions",
+        "centre",
         "status",
         "error",
         "suspect",
@@ -88,8 +92,22 @@ def fold_pa(pa_deg: float) -> float:
     return (pa_deg + 90) % 180 - 90
 
 
-def _parameters(result: FitResult) -> dict[str, float]:
-    """Fitted values and errors, completing q/ellipticity and folding the PA."""
+def _complete_photometry(values: dict[str, float | None], zeropoint: float) -> None:
+    """Derive the magnitude from I_e (IMFIT) or I_e from the magnitude (GALFIT), in place."""
+    shape = [values[p] for p in ("r_e", "n", "axis_ratio")]
+    if not all(v is not None and math.isfinite(v) and v > 0 for v in shape):
+        return
+    r_e, n, q = (float(v) for v in shape)  # type: ignore[arg-type]
+    magnitude, i_e = values["magnitude"], values["i_e"]
+    if magnitude is None and i_e is not None and i_e > 0:
+        values["magnitude"] = zeropoint - 2.5 * math.log10(sersic_total_flux(i_e, r_e, n, q))
+    elif i_e is None and magnitude is not None and math.isfinite(magnitude):
+        values["i_e"] = sersic_i_e(10 ** (-0.4 * (magnitude - zeropoint)), r_e, n, q)
+
+
+def _parameters(result: FitResult, zeropoint: float | None = None) -> dict[str, float]:
+    """Fitted values and errors, completing q/ellipticity (and the photometry, given the
+    zero point) and folding the PA."""
     model, errors = result.model, result.errors
     values: dict[str, float | None] = {p: getattr(model, p) for p in PARAMETERS}
     errs: dict[str, float | None] = {p: errors.get(p) for p in PARAMETERS}
@@ -99,6 +117,8 @@ def _parameters(result: FitResult) -> dict[str, float]:
     if values["ellipticity"] is None and values["axis_ratio"] is not None:
         values["ellipticity"] = 1 - values["axis_ratio"]
         errs["ellipticity"] = errs["axis_ratio"]
+    if zeropoint is not None:
+        _complete_photometry(values, zeropoint)
     values["pa_deg"] = fold_pa(model.pa_deg)
     row: dict[str, float] = {}
     for p in PARAMETERS:
@@ -118,10 +138,14 @@ def frame_row(
     kpc_per_arcsec: float,
     mode: str = "medinout",
     initial_conditions: str = "isophotes",
+    centre: str = "chained",
+    zeropoint: float | None = None,
 ) -> dict[str, object]:
     """One results row for one fitted (or failed) frame.
 
-    ``mode`` and ``initial_conditions`` describe the analysis setup (defaults: as in 2025).
+    ``mode``, ``initial_conditions`` and ``centre`` describe the analysis setup (defaults: as
+    in 2025). With the ``zeropoint`` of the frame, the magnitude of IMFIT and the I_e of
+    GALFIT are derived from the Sérsic integral (2025 left them empty).
 
     Raises:
         KeyError: if the filter is not in the catalogue (``cmod/data/filters.yaml``).
@@ -136,6 +160,7 @@ def frame_row(
         "stage": stage,
         "mode": mode,
         "initial_conditions": initial_conditions,
+        "centre": centre,
         "z": frame_fit.z,
         "status": frame_fit.status,
         "error": frame_fit.error or "",
@@ -145,7 +170,7 @@ def frame_row(
         row.update({c: NAN for p in PARAMETERS for c in (p, f"{p}_err")})
         row.update({"chi2": NAN, "chi2_nu": NAN, "suspect": "", "flags": ""})
     else:
-        row.update(_parameters(frame_fit.result))
+        row.update(_parameters(frame_fit.result, zeropoint))
         row.update(
             {
                 "chi2": frame_fit.result.chi2,
@@ -184,7 +209,9 @@ def cube_frame(
             pixel_scale,
             kpc_per_arcsec,
             mode=setup.mode,
-            initial_conditions=setup.initial_conditions,
+            initial_conditions=result.initial_conditions,
+            centre=setup.centre,
+            zeropoint=setup.zeropoint,
         )
         for f in sorted(result.fits, key=lambda f: f.z)
     ]
@@ -250,6 +277,8 @@ def read_results(path: Path) -> pd.DataFrame:
     for file in files:
         arrow = pq.read_table(file)
         df = arrow.to_pandas()
+        if "centre" not in df.columns:  # tables written before the centre modes: 2025 chain
+            df["centre"] = "chained"
         if missing := [c for c in COLUMNS if c not in df.columns]:
             raise ValueError(f"{file} is not a CMOD results table (missing {missing})")
         raw = (arrow.schema.metadata or {}).get(METADATA_KEY)

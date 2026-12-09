@@ -1,23 +1,30 @@
-"""Command line: ``cmod run`` and ``cmod config``.
+"""Command line: one command per stage, ``cmod run`` for a whole pipeline, ``cmod config``.
 
-Settings come from the defaults, then the YAML files given, then ``--set KEY=VALUE`` and the
-shortcut options (``--galaxies``, ``--filters``…), in that order. Examples::
+Each stage has its own settings: the defaults, then the YAML files given, then ``--set
+KEY=VALUE`` and the shortcut options (``--galaxies``, ``--filters``…), in that order. A pipeline
+file (:mod:`cmod.pipeline_config`) holds the stages to run and one section per stage. Examples::
 
-    cmod run configs/runs/m84_validation.yaml
-    cmod run --galaxies M84 --filters F150W --programs galfit --max-frames 3 --name quick
-    cmod run configs/runs/all.yaml --workers 4 --set psf.path=data/psf/psf_small.fits
-    cmod config configs/runs/m84_validation.yaml     # print the resolved configuration
-    cmod config --defaults                           # print every default
+    cmod fit configs/A_fit/m84_validation.yaml                 # stage A into a new run
+    cmod fit --galaxies M84 --filters F150W --programs galfit --max-frames 3 --name quick
+    cmod synthetic runs/<run> configs/B_synthetic/all_filters.yaml   # stage B into that run
+    cmod recover runs/<run> --start inout                      # stage C into that run
+    cmod synthetic runs/<run> configs/pipeline/m84_default.yaml   # run + B_synthetic sections
+    cmod run configs/pipeline/all_filters.yaml --galaxies M84  # A, B and C into one new run
+    cmod recover runs/<run> --resume                           # finish an interrupted stage C
+    cmod run --resume runs/<run>                               # finish what is missing
+    cmod config --stage pipeline configs/pipeline/all_filters.yaml   # resolved settings
+    cmod config --defaults --stage C                           # the defaults of a stage
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
 from rich.logging import RichHandler
@@ -25,7 +32,15 @@ from rich.logging import RichHandler
 import cmod
 from cmod.config import ConfigError, RunConfig, dump_config, load_config, parse_override
 from cmod.cubes import CubeSearchError, find_cubes
+from cmod.fitting import CENTRE_MODES
 from cmod.progress import ProgressBars
+from cmod.stages import FINISHED, STAGE_DIRS, STAGES, Stage, input_dir, output_dir
+
+if TYPE_CHECKING:
+    from cmod.pipeline_config import PipelineConfig
+    from cmod.recover_run import RecoverConfig
+    from cmod.runtime import RunProgress
+    from cmod.synthetic_run import SyntheticConfig
 
 __all__ = ["main"]
 
@@ -34,25 +49,22 @@ logger = logging.getLogger("cmod.cli")
 EXIT_OK, EXIT_FAILED_CUBES, EXIT_USAGE = 0, 1, 2
 
 
-def _add_config_arguments(parser: argparse.ArgumentParser) -> None:
+def _add_common(parser: argparse.ArgumentParser, set_help: str) -> None:
     parser.add_argument(
-        "configs", nargs="*", type=Path, metavar="CONFIG", help="YAML files, applied in order"
+        "configs",
+        nargs="*",
+        type=Path,
+        metavar="CONFIG",
+        help="YAML files, applied in order: stage files or pipeline files (their run section "
+        "and the section of this stage)",
     )
-    parser.add_argument(
-        "--set",
-        dest="overrides",
-        action="append",
-        default=[],
-        metavar="KEY=VALUE",
-        help="override one setting, e.g. ellipse.sma=40 or psf.path=psf.fits (repeatable)",
-    )
+    parser.add_argument("--set", dest="overrides", action="append", default=[],
+                        metavar="KEY=VALUE", help=set_help)  # fmt: skip
     parser.add_argument("--name", help="run name (directory suffix)")
     parser.add_argument("--galaxies", nargs="+", metavar="GALAXY", help="e.g. M84 NGC1309")
     parser.add_argument("--filters", nargs="+", metavar="FILTER", help="e.g. F150W EucVISab")
     parser.add_argument("--programs", nargs="+", choices=["galfit", "imfit"])
-    parser.add_argument("--max-frames", type=int, metavar="N", help="fit only the first N frames")
-    parser.add_argument("--workers", type=int, metavar="N", help="cubes fitted in parallel")
-    parser.add_argument("--raw-dir", type=Path, help="directory with one folder per galaxy")
+    parser.add_argument("--workers", type=int, metavar="N", help="tasks run in parallel")
     parser.add_argument("--runs-dir", type=Path, help="where run directories are created")
     parser.add_argument("--csv", action="store_true", default=None, help="also write CSV tables")
     parser.add_argument(
@@ -63,6 +75,54 @@ def _add_config_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_fit_arguments(parser: argparse.ArgumentParser) -> None:
+    _add_common(parser, "override one setting, e.g. ellipse.sma=40 or psf.path=psf.fits "
+                "(repeatable)")  # fmt: skip
+    parser.add_argument("--max-frames", type=int, metavar="N", help="fit only the first N frames")
+    parser.add_argument(
+        "--centre",
+        choices=CENTRE_MODES,
+        help="centre window around the z=0 centre (anchored, default), the previous fit "
+        "(chained, 2025) or none (free)",
+    )
+    parser.add_argument("--raw-dir", type=Path, help="directory with one folder per galaxy")
+
+
+def _add_stage_a_command(parser: argparse.ArgumentParser) -> None:
+    _add_fit_arguments(parser)
+    parser.add_argument(
+        "--dry-run", action="store_true", help="show the cubes that would run, run nothing"
+    )
+    parser.add_argument(
+        "--resume",
+        type=Path,
+        metavar="RUN_DIR",
+        help="finish an interrupted run in place, with its own configuration (only --workers "
+        "may change)",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="debug output on the console")
+
+
+def _add_later_stage(parser: argparse.ArgumentParser, stage: Stage) -> None:
+    previous = STAGE_DIRS["A" if stage == "B" else "B"]
+    parser.add_argument("source", type=Path, metavar="RUN", help=f"run directory with {previous}/")
+    _add_common(parser, "override one setting, e.g. seed=1 (repeatable)")
+    parser.add_argument("--redshifts", nargs="+", type=float, metavar="Z",
+                        help="frames (B) or planes (C) to use (default: all)")  # fmt: skip
+    parser.add_argument(
+        "--new-run",
+        action="store_true",
+        help=f"write {STAGE_DIRS[stage]}/ into a new run directory instead of RUN",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help=f"finish an interrupted {STAGE_DIRS[stage]}/ of RUN with its own configuration "
+        "(only --workers may change)",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="debug output on the console")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cmod", description="Sérsic fits of CMOD cubes with GALFIT and IMFIT."
@@ -70,46 +130,108 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"cmod {cmod.__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    run = commands.add_parser("run", help="fit cubes into a new run directory")
-    _add_config_arguments(run)
-    run.add_argument(
-        "--dry-run", action="store_true", help="show the cubes that would run, run nothing"
-    )
-    run.add_argument("-v", "--verbose", action="store_true", help="debug output on the console")
+    fit = commands.add_parser("fit", help="stage A: fit the MUSE cubes into a new run")
+    _add_stage_a_command(fit)
 
-    config = commands.add_parser("config", help="print the resolved configuration")
-    _add_config_arguments(config)
+    synthetic = commands.add_parser(
+        "synthetic", help="stage B: truth tables and synthetic cubes from a stage-A run"
+    )
+    _add_later_stage(synthetic, "B")
+    synthetic.add_argument("--realizations", type=int, metavar="N",
+                           help="noise realizations per cube")  # fmt: skip
+
+    recover = commands.add_parser("recover", help="stage C: refit the synthetic cubes of a run")
+    _add_later_stage(recover, "C")
+    recover.add_argument("--realizations", nargs="+", type=int, metavar="R",
+                         help="realizations to refit (default: all)")  # fmt: skip
+    recover.add_argument("--start", choices=["moments", "isophotes", "perturbed_truth", "inout"],
+                         help="start of the fits")  # fmt: skip
+
+    run = commands.add_parser(
+        "run", help="a pipeline (stages A, B and C by default) into one run, from pipeline files"
+    )
+    _add_stage_a_command(run)
+    run.add_argument("--stages", nargs="+", choices=STAGES, default=None,
+                     help="stages to run (default: those of the pipeline file)")  # fmt: skip
+
+    config = commands.add_parser("config", help="print the resolved configuration of a stage")
+    _add_fit_arguments(config)
+    config.add_argument("--stage", choices=[*STAGES, "pipeline"], default="A",
+                        help="stage, or pipeline for pipeline files (default: A)")  # fmt: skip
     config.add_argument("--defaults", action="store_true", help="print the defaults only")
     return parser
 
 
-SHORTCUTS = {
-    "name": "name",
-    "galaxies": "galaxies",
-    "filters": "filters",
-    "programs": "programs",
-    "max_frames": "max_frames",
-    "workers": "workers",
-    "raw_dir": "raw_dir",
-    "runs_dir": "runs_dir",
-    "csv": "csv",
-    "keep_workdirs": "keep_workdirs",
-}
-"""Command-line option -> configuration key."""
+FIT_SHORTCUTS = ("name", "galaxies", "filters", "programs", "max_frames", "centre", "workers",
+                 "raw_dir", "runs_dir", "csv", "keep_workdirs")  # fmt: skip
+"""Command-line options of stage A that set the configuration key of the same name."""
+LATER_SHORTCUTS = ("name", "galaxies", "filters", "programs", "redshifts", "realizations",
+                   "workers", "runs_dir", "csv", "keep_workdirs")  # fmt: skip
+"""The same for stages B and C (``--start`` too in C)."""
+
+
+def _overrides(args: argparse.Namespace, options: Sequence[str]) -> list[dict[str, Any]]:
+    overrides: list[dict[str, Any]] = [parse_override(text) for text in args.overrides]
+    shortcuts = {
+        option: str(value) if isinstance(value, Path) else value
+        for option in options
+        if (value := getattr(args, option, None)) is not None
+    }
+    if getattr(args, "start", None) is not None:
+        shortcuts["start"] = args.start
+    overrides.append(shortcuts)
+    return overrides
+
+
+def _stage_settings(paths: Sequence[Path], stage: Stage) -> list[dict[str, Any]]:
+    """The settings of ``stage`` in stage files and pipeline files (``run`` and its section)."""
+    from cmod.pipeline_config import stage_settings
+
+    return stage_settings(paths, stage)
 
 
 def _config(args: argparse.Namespace) -> RunConfig:
+    return load_config((), [*_stage_settings(args.configs, "A"),
+                            *_overrides(args, FIT_SHORTCUTS)])  # fmt: skip
+
+
+SHARED_SHORTCUTS = ("name", "galaxies", "filters", "programs", "workers", "runs_dir", "csv",
+                    "keep_workdirs")  # fmt: skip
+"""Shortcut options that every stage has: with ``cmod run`` they set every stage."""
+
+
+def _pipeline_config(args: argparse.Namespace) -> PipelineConfig:
+    """The pipeline files; ``--set`` keys are dotted from the section (``A_fit.ellipse.sma``,
+    ``run.workers``). The shortcut options win over the files: the shared ones
+    (:data:`SHARED_SHORTCUTS`) set every stage, the others stage A. With ``--resume`` stage A
+    keeps the run's settings (only ``--workers`` may change)."""
+    from cmod.pipeline_config import load_pipeline_config
+
+    resume = getattr(args, "resume", None) is not None
     overrides: list[dict[str, Any]] = [parse_override(text) for text in args.overrides]
-    shortcuts = {
-        key: value
-        for option, key in SHORTCUTS.items()
-        if (value := getattr(args, option)) is not None
-    }
-    for key in ("raw_dir", "runs_dir"):
-        if key in shortcuts:
-            shortcuts[key] = str(shortcuts[key])
-    overrides.append(shortcuts)
-    return load_config(args.configs, overrides)
+    (shortcuts,) = _overrides(argparse.Namespace(**{**vars(args), "overrides": []}),
+                              FIT_SHORTCUTS)  # fmt: skip
+    shared = {k: v for k, v in shortcuts.items() if k in SHARED_SHORTCUTS}
+    for stage, name in STAGE_DIRS.items():
+        if stage == "A" and not resume:
+            overrides.append({name: shortcuts})
+        elif stage != "A" and shared:
+            overrides.append({name: shared})
+    if getattr(args, "stages", None) is not None:
+        overrides.append({"stages": args.stages})
+    return load_pipeline_config(args.configs, overrides, resume=resume)
+
+
+def _synthetic_config(paths: Sequence[Path], overrides: Sequence[dict[str, Any]] = ()) -> Any:
+    from cmod.synthetic_run import load_synthetic_config
+
+    return load_synthetic_config((), [*_stage_settings(paths, "B"), *overrides])
+
+
+def _recover_config(paths: Sequence[Path], overrides: Sequence[dict[str, Any]] = ()) -> Any:
+    from cmod.recover_run import load_recover_config
+
+    return load_recover_config((), [*_stage_settings(paths, "C"), *overrides])
 
 
 CONSOLE_HANDLER = "cmod-console"
@@ -158,39 +280,204 @@ def _dry_run(config: RunConfig) -> int:
     return EXIT_OK
 
 
+def _with_progress[ReportT](
+    console: Console, call: Callable[[RunProgress | None], ReportT]
+) -> ReportT:
+    """``call(progress)`` with progress bars on a terminal, without them otherwise."""
+    if console.is_terminal:
+        with ProgressBars(console) as bars:
+            return call(bars)
+    return call(None)
+
+
+def _run_synthetic(source: Path, config: SyntheticConfig, argv: Sequence[str],
+                   console: Console, new_run: bool = False) -> bool:  # fmt: skip
+    from cmod.synthetic_run import synthetic
+
+    report = _with_progress(console, lambda progress: synthetic(
+        source, config, argv=argv, progress=progress, new_run=new_run))  # fmt: skip
+    return report.ok
+
+
+def _run_recover(source: Path, config: RecoverConfig, argv: Sequence[str],
+                 console: Console, new_run: bool = False) -> bool:  # fmt: skip
+    from cmod.recover_run import recover
+
+    report = _with_progress(console, lambda progress: recover(
+        source, config, argv=argv, progress=progress, new_run=new_run))  # fmt: skip
+    return report.ok
+
+
+RESUME_OPTIONS = frozenset({"workers"})
+"""Settings that may change when a run is resumed."""
+
+
+def _check_resume_options(args: argparse.Namespace, shortcuts: Sequence[str]) -> None:
+    """With ``--resume`` a stage that started keeps the run's configuration: only ``--workers``
+    may change (with ``cmod run`` the pipeline files still set the stages not started yet)."""
+    changed = [option for option in shortcuts if getattr(args, option, None) is not None]
+    if getattr(args, "start", None) is not None:
+        changed.append("start")
+    extra = [*(f"--{o.replace('_', '-')}" for o in changed if o not in RESUME_OPTIONS),
+             *(["--dry-run"] if getattr(args, "dry_run", False) else []),
+             *(["--new-run"] if getattr(args, "new_run", False) else [])]  # fmt: skip
+    if args.command != "run":
+        extra += [*(["CONFIG"] if args.configs else []), *(["--set"] if args.overrides else [])]
+    if extra:
+        raise ConfigError(f"--resume uses the run's own configuration; not allowed: {extra}")
+
+
+def _stage_status(run_dir: Path, stage: Stage) -> tuple[Path | None, str | None]:
+    """Directory of ``stage`` in ``run_dir`` and its manifest status."""
+    try:
+        directory = input_dir(run_dir, stage)
+    except ConfigError:
+        return None, None
+    manifest = directory / "manifest.json"
+    status = json.loads(manifest.read_text()).get("status") if manifest.is_file() else None
+    return directory, status
+
+
+def _stage_a(args: argparse.Namespace, config: RunConfig | None, argv: Sequence[str],
+             console: Console, run_a: bool) -> tuple[Path, bool]:  # fmt: skip
+    """Run (or resume) stage A; the run directory and whether every cube ended well."""
+    if config is not None:
+        from cmod.run import run
+
+        report = _with_progress(console, lambda progress: run(config, argv=argv,
+                                                              progress=progress))  # fmt: skip
+        return report.run_dir, report.ok
+    run_dir: Path = args.resume
+    _, status = _stage_status(run_dir, "A")
+    if not run_a or status in FINISHED:
+        if run_a:
+            logger.info("stage A of %s already finished", run_dir)
+        return run_dir, True
+    from cmod.run import resume
+
+    report = _with_progress(console, lambda progress: resume(
+        run_dir, argv=argv, progress=progress, workers=args.workers))  # fmt: skip
+    return run_dir, report.ok
+
+
+def _pipeline(args: argparse.Namespace, argv: Sequence[str], console: Console) -> int:
+    """``cmod fit`` (stage A) and ``cmod run`` (the stages of a pipeline into one run)."""
+    if args.dry_run and args.resume is not None:
+        raise ConfigError("--dry-run only lists the cubes of a new stage A")
+    if args.resume is not None:
+        _check_resume_options(args, FIT_SHORTCUTS)
+    pipeline = _pipeline_config(args) if args.command == "run" else None  # validated up front
+    stages: list[Stage] = pipeline.stages if pipeline is not None else ["A"]
+    if args.resume is not None:
+        config_a = None
+    elif stages[0] != "A":
+        raise ConfigError("a new run starts at stage A; for an existing run use --resume RUN "
+                          "(or cmod synthetic / cmod recover)")  # fmt: skip
+    else:
+        config_a = pipeline.A_fit if pipeline is not None else _config(args)
+    if args.dry_run and config_a is not None:  # (--resume excluded above)
+        return _dry_run(config_a)
+    run_dir, ok = _stage_a(args, config_a, argv, console, "A" in stages)
+    for stage in stages:
+        if stage == "A":
+            continue
+        directory, status = _stage_status(run_dir, stage)
+        if directory is not None and status in FINISHED:
+            logger.info("stage %s of %s already finished (%s)", stage, run_dir, directory.name)
+            continue
+        if pipeline is None:  # cmod fit: stage A only
+            break
+        if output_dir(run_dir, stage).exists():  # started, did not finish
+            if args.resume is None:
+                raise ConfigError(f"stage {stage} of {run_dir} did not finish ({status}); "
+                                  "use --resume")  # fmt: skip
+            ok = _resume_stage(stage, run_dir, args.workers, argv, console) and ok
+        elif stage == "B":
+            ok = _run_synthetic(run_dir, pipeline.B_synthetic, argv, console) and ok
+        else:
+            ok = _run_recover(run_dir, pipeline.C_recovery, argv, console) and ok
+    return EXIT_OK if ok else EXIT_FAILED_CUBES
+
+
+def _resume_stage(stage: Stage, run_dir: Path, workers: int | None, argv: Sequence[str],
+                  console: Console) -> bool:  # fmt: skip
+    """Finish an interrupted stage B or C with its own configuration."""
+    if stage == "B":
+        from cmod.synthetic_run import resume
+    else:
+        from cmod.recover_run import resume
+    logger.info("resuming stage %s of %s with its own configuration", stage, run_dir)
+    report = _with_progress(console, lambda progress: resume(
+        run_dir, argv=argv, progress=progress, workers=workers))  # fmt: skip
+    return report.ok
+
+
+def _later_stage(args: argparse.Namespace, argv: Sequence[str], console: Console) -> int:
+    """``cmod synthetic`` and ``cmod recover``."""
+    if args.resume:
+        _check_resume_options(args, LATER_SHORTCUTS)
+        stage: Stage = "B" if args.command == "synthetic" else "C"
+        ok = _resume_stage(stage, args.source, args.workers, argv, console)
+        return EXIT_OK if ok else EXIT_FAILED_CUBES
+    overrides = _overrides(args, LATER_SHORTCUTS)
+    if args.command == "synthetic":
+        ok = _run_synthetic(args.source, _synthetic_config(args.configs, overrides), argv,
+                            console, new_run=args.new_run)  # fmt: skip
+    else:
+        ok = _run_recover(args.source, _recover_config(args.configs, overrides), argv,
+                          console, new_run=args.new_run)  # fmt: skip
+    return EXIT_OK if ok else EXIT_FAILED_CUBES
+
+
+def _print_config(args: argparse.Namespace) -> int:
+    from cmod.defaults import stage_defaults
+
+    try:
+        if args.defaults and args.stage == "pipeline":
+            from cmod.pipeline_config import PipelineConfig
+
+            config: Any = PipelineConfig()
+        elif args.defaults:
+            sys.stdout.write(stage_defaults(args.stage))
+            return EXIT_OK
+        elif args.stage == "A":
+            config = _config(args)
+        elif args.stage == "pipeline":
+            config = _pipeline_config(args)
+        else:
+            stage_a_only = [f"--{o.replace('_', '-')}" for o in FIT_SHORTCUTS
+                            if getattr(args, o) is not None]  # fmt: skip
+            if stage_a_only:
+                raise ConfigError(f"options of stage A with --stage {args.stage}: "
+                                  f"{stage_a_only} (use --set)")  # fmt: skip
+            load = _synthetic_config if args.stage == "B" else _recover_config
+            config = load(args.configs, _overrides(args, ()))
+    except ConfigError as exc:
+        sys.stderr.write(f"cmod: {exc}\n")
+        return EXIT_USAGE
+    sys.stdout.write(dump_config(config))
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point of the ``cmod`` command; returns the exit status."""
     args = _parser().parse_args(argv)
     if args.command == "config":
-        try:
-            config = RunConfig() if args.defaults else _config(args)
-        except ConfigError as exc:
-            sys.stderr.write(f"cmod: {exc}\n")
-            return EXIT_USAGE
-        sys.stdout.write(dump_config(config))
-        return EXIT_OK
+        return _print_config(args)
 
     console = Console(stderr=True)
     _setup_console(args.verbose, console)
+    command = ["cmod", *(argv if argv is not None else sys.argv[1:])]
     try:
-        config = _config(args)
-        if args.dry_run:
-            return _dry_run(config)
-        from cmod.run import run  # heavy imports only when running
-
-        command = ["cmod", *(argv if argv is not None else sys.argv[1:])]
-        if console.is_terminal:
-            with ProgressBars(console) as bars:
-                report = run(config, argv=command, progress=bars)
-        else:
-            report = run(config, argv=command)
+        if args.command in ("synthetic", "recover"):
+            return _later_stage(args, command, console)
+        return _pipeline(args, command, console)
     except (ConfigError, CubeSearchError) as exc:
         logger.error("%s", exc)
         return EXIT_USAGE
     except KeyboardInterrupt:
         logger.error("interrupted")
         return 130
-    return EXIT_OK if report.ok else EXIT_FAILED_CUBES
 
 
 if __name__ == "__main__":  # pragma: no cover

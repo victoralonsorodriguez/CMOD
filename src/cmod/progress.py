@@ -1,6 +1,6 @@
-"""Progress bars of a run on the terminal (rich), fed by :class:`cmod.run.RunProgress` events.
+"""Progress bars of a run on the terminal (rich), fed by :class:`cmod.runtime.RunProgress` events.
 
-One bar per running cube (removed when the cube ends) and one for every frame of the run.
+One bar per running task (removed when it ends) and one for every step of the run.
 Thread-safe: in parallel runs the events of the workers arrive through a parent thread.
 """
 
@@ -22,17 +22,19 @@ from rich.progress import (
     TimeElapsedColumn,
     TimeRemainingColumn,
 )
+from rich.rule import Rule
 
 if TYPE_CHECKING:
-    from cmod.run import CubeOutcome, CubeTask
+    from cmod.runtime import Task, TaskOutcome
 
 __all__ = ["ProgressBars"]
 
 TOTAL = "all frames"
+"""Label of the overall bar before any stage is announced."""
 
 
 class ProgressBars:
-    """Live progress bars; use as a context manager around :func:`cmod.run.run`."""
+    """Live progress bars; use as a context manager around a run."""
 
     def __init__(self, console: Console) -> None:
         self._progress = Progress(
@@ -51,6 +53,7 @@ class ProgressBars:
         self._planned: dict[str, int] = {}
         self._finished: set[str] = set()
         self._total: TaskID | None = None
+        self._stage: str | None = None
 
     def __enter__(self) -> ProgressBars:
         self._progress.start()
@@ -64,11 +67,18 @@ class ProgressBars:
     ) -> None:
         self._progress.stop()
 
-    def start(self, tasks: Sequence[CubeTask]) -> None:
+    def stage(self, name: str, title: str) -> None:
+        """Heading line above the bars; the overall bar of the stage is named after it."""
+        with self._lock:
+            self._stage = name
+            self._progress.console.print(Rule(f"[bold]Stage {name}[/bold] · {title}", style="cyan"))
+
+    def start(self, tasks: Sequence[Task]) -> None:
         with self._lock:
             self._planned = {task.label: task.frames for task in tasks}
+            label = TOTAL if self._stage is None else f"stage {self._stage}"
             self._total = self._progress.add_task(
-                TOTAL, total=sum(self._planned.values()), status=f"{len(tasks)} cubes"
+                label, total=sum(self._planned.values()), status=f"{len(tasks)} cubes"
             )
 
     def update(self, label: str, done: int, total: int, z: float) -> None:
@@ -82,7 +92,7 @@ class ProgressBars:
             self._advance_total(done - self._done.get(label, 0))
             self._done[label] = done
 
-    def finish(self, outcome: CubeOutcome) -> None:
+    def finish(self, outcome: TaskOutcome) -> None:
         with self._lock:
             label = outcome.label
             self._finished.add(label)

@@ -57,6 +57,26 @@ def test_central_peak_returns_the_first_pixel_with_the_peak_value() -> None:
     assert (peak.row, peak.col) == (1, 1)
 
 
+def test_smoothed_peak_prefers_the_light_peak_to_a_compact_knot() -> None:
+    frame = _elliptical_galaxy()
+    frame[40, 52] = 3000.0  # a bright knot 7 px from the nucleus, inside the central region
+    assert (iso.central_peak(frame).row, iso.central_peak(frame).col) == (40, 52)  # 2025
+    peak = iso.central_peak(frame, smoothing=3.0)
+    assert (peak.row, peak.col) == (40, 45)
+    assert peak.value == pytest.approx(1000.0)  # value of the unsmoothed frame there
+
+
+def test_smoothed_peak_ties_go_to_the_most_central_pixel_and_nan_do_not_spread() -> None:
+    frame = np.ones((81, 91), dtype=float)  # flat: every pixel ties
+    frame[:, :3] = np.nan
+    peak = iso.central_peak(frame, smoothing=2.0)
+    assert (peak.row, peak.col) == (40, 45)
+    plateau = _elliptical_galaxy().astype(float)
+    plateau[38:43, 40:51] = 2000.0  # a Voronoi-like plateau around the nucleus
+    peak = iso.central_peak(plateau, smoothing=1.0)
+    assert peak.row == 40 and abs(peak.col - 45) <= 1
+
+
 def test_central_peak_rejects_bad_input() -> None:
     with pytest.raises(ValueError, match="2-D"):
         iso.central_peak(np.zeros((2, 3, 3)))
@@ -64,6 +84,8 @@ def test_central_peak_rejects_bad_input() -> None:
         iso.central_peak(np.zeros((10, 10)), crop_factor=0)
     with pytest.raises(ValueError, match="all NaN"):
         iso.central_peak(np.full((10, 10), np.nan))
+    with pytest.raises(ValueError, match="smoothing"):
+        iso.central_peak(np.ones((10, 10)), smoothing=0.0)
 
 
 def test_default_settings_are_the_2025_values() -> None:

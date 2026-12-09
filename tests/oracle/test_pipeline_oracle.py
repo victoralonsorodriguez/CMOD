@@ -41,7 +41,10 @@ def test_first_frames_match_2025(
         else ImfitBackend(galaxy=GALAXY)
     )
     result = run_cube(
-        raw_cube_path(raw_dir, cube), backend, CubeSettings(max_frames=N_FRAMES), tmp_path / "w"
+        raw_cube_path(raw_dir, cube),
+        backend,
+        CubeSettings(max_frames=N_FRAMES, centre="chained", peak_smoothing=None),
+        tmp_path / "w",
     )
     expected = _expected(oracle_dir, program, cube)
 

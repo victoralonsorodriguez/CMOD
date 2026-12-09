@@ -12,8 +12,9 @@ from astropy.io import fits
 from synthetic import FAST_ELLIPSE, FakeBackend, psf_file, write_cube
 
 from cmod import pipeline
+from cmod.fitting import CentreConstraint
 from cmod.initial_conditions import manual_guess
-from cmod.isophotes import EllipseFitSettings
+from cmod.isophotes import EllipseFitSettings, IsophoteFitError
 from cmod.pipeline import CubeError, CubeSettings, run_cube
 
 
@@ -154,3 +155,57 @@ def test_run_cube_logs_with_the_label_and_reports_progress(
         caplog.records[1], "progress", False
     )  # hidden on a terminal, where the bars show it
     assert events == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]
+
+
+@pytest.mark.parametrize("mode", ["anchored", "chained", "free"])
+def test_centre_mode_reaches_every_fit(tmp_path: Path, mode: str) -> None:
+    cube = write_cube(tmp_path / "cube.fits")
+    backend = FakeBackend()
+    result = run_cube(cube, backend, _settings(tmp_path, centre=mode), tmp_path / "work")
+    z0_start = backend.calls[0][0]
+    anchor = (z0_start.x, z0_start.y) if mode == "anchored" else None
+    assert backend.centres == [CentreConstraint(mode, anchor)] * len(result.fits)  # type: ignore[arg-type]
+
+
+def test_default_centre_is_anchored_and_unknown_modes_fail() -> None:
+    assert CubeSettings().centre == "anchored"
+    with pytest.raises(ValueError, match="centre mode"):
+        CubeSettings(centre="loose")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="anchor"):
+        CentreConstraint("anchored")
+    assert CentreConstraint("free").bounds(10, 10, (-1, 1)) is None
+    assert CentreConstraint().bounds(10, 20, (-1, 1)) == ((9, 11), (19, 21))
+
+
+def _no_isophotes(*args: object, **kwargs: object) -> None:
+    raise IsophoteFitError("no isophotes converged")
+
+
+def test_fallback_chain_when_the_isophotes_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cube = write_cube(tmp_path / "cube.fits")
+    monkeypatch.setattr(pipeline, "fit_isophotes", _no_isophotes)
+    catalogue = manual_guess(12.0, 2.5, 0.6, 30.0)
+
+    def run(name: str, **kwargs: object) -> pipeline.CubeResult:
+        folder = tmp_path / name
+        folder.mkdir()
+        return run_cube(cube, FakeBackend(), _settings(folder, **kwargs), folder / "work")
+
+    result = run("catalog", fallback_guess=catalogue)
+    assert result.initial_conditions == "fallback_catalog"
+    assert result.guess == catalogue
+    result = run("moments")
+    assert result.initial_conditions == "fallback_moments"
+    assert result.guess.sersic_re > 0 and 0 < result.guess.axis_ratio <= 1
+
+    def no_moments(frame: object) -> None:
+        raise ValueError("no source")
+
+    monkeypatch.setattr(pipeline, "_moments_guess", no_moments)
+    result = run("default")
+    assert result.initial_conditions == "fallback_default"
+    assert result.guess.sersic_n == pipeline.DEFAULT_START["n"]
+    with pytest.raises(CubeError, match="no initial conditions"):
+        run("off", fallback=False, fallback_guess=catalogue)

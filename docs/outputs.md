@@ -2,24 +2,50 @@
 
 ## Run directory
 
-`cmod run` writes everything to a new `runs/<YYYYmmdd_HHMMSS>_<name>/`:
+Every run is a new `runs/<YYYYmmdd_HHMMSS>_<name>/` with one log and one folder per stage:
 
 ```
-config.yaml        resolved configuration (every setting, defaults applied)
-manifest.json      provenance and outcome of every cube, rewritten as the run progresses
-cmod.log           run log (INFO): progress and outcome of every cube, failed fits
-logs/<galaxy>_<filter>_<program>.log
+cmod.log           run log (INFO) of every stage: headings, progress and outcome of every task
+A_fit/             stage A, Sérsic fits of the MUSE cubes (cmod fit)
+  config.yaml      resolved configuration (every setting, defaults applied)
+  manifest.json    provenance and outcome of every cube, rewritten as the run progresses
+  logs/<galaxy>_<filter>_<program>.log
                    full log of one cube (DEBUG): every fit command, fitted model and time,
-                   library warnings
-results/<galaxy>.parquet  (and <galaxy>.csv with csv: true)
+                   library warnings, traceback of a failed cube
+  results/<galaxy>.parquet  (and <galaxy>.csv with csv: true)
                    final tables, one per galaxy
-checkpoints/<galaxy>_<filter>_<program>.parquet
+  checkpoints/<galaxy>_<filter>_<program>.parquet
                    each cube's table as soon as it ends; removed once results/ is
-                   written, kept if the run is interrupted
-work/<galaxy>/<filter>/<program>/
+                   written, kept if the run is interrupted (--resume)
+  work/<galaxy>/<filter>/<program>/
                    PSF and the input/output files of every failed fit (of every fit with
                    keep_workdirs: true), one folder per frame (z0.05/, ...)
+B_synthetic/       stage B, synthetic cubes (cmod synthetic)
+  config.yaml      resolved stage-B configuration
+  manifest.json    the stage-A run it starts from (path, md5 of its results), the target of
+                   every filter, every task
+  truth/<galaxy>.parquet   what is injected at each z (target grid of the filter), skipped
+                           frames with their reason, on_limit: stage-A parameters on a limit
+  synthetic/<galaxy>_<filter>_<program>_rNN.fits  (and psf_<filter>.fits)
+                   one cube per galaxy, filter, program and realization; the header has
+                   the target grid (PIXSCALE, MAGZP)
+  logs/            one log per (galaxy, filter, program)
+C_recovery/        stage C, refit of the synthetic cubes (cmod recover)
+  config.yaml      resolved stage-C configuration
+  manifest.json    the stage-B run it starts from, every task, the result files
+  results/<galaxy>.parquet  one row per filter, program, z and realization: the truth
+                   columns intrinsic_* and true_*, the start start_*, the recovered
+                   parameters with errors, status, reason, chi2_nu
+  checkpoints/     each cube's table as soon as it ends; removed once results/ is
+                   written, kept if the stage is interrupted (--resume)
+  figures/         intrinsic / injected / recovered curves (scripts/plot_injection.py)
+  logs/, work/     one log per synthetic cube; fit directories of failed fits
 ```
+
+`cmod fit` writes `A_fit/` into a new run; `cmod synthetic RUN` adds `B_synthetic/` and
+`cmod recover RUN` adds `C_recovery/` to that run (`cmod run PIPELINE.yaml`: the three in one go).
+With `--new-run`, stage B or C goes to a new run directory instead, whose manifest points to
+the run it read (e.g. a second refit of the same cubes).
 
 ## manifest.json
 
@@ -50,12 +76,13 @@ concatenated and compared. Read them with
 | `system`, `wavelength` | Å | photometric system and reference wavelength of the filter (SVO) |
 | `program`, `stage` | | `galfit`/`imfit`; CMOD stage (`A`) |
 | `mode` | | `original`, `medfilt`, `inout` or `medinout` (median filter × inout chain) |
-| `initial_conditions` | | `isophotes` or `manual` (hand-set values from the catalogue) |
+| `initial_conditions` | | `isophotes`, `manual` (hand-set values from the catalogue) or, when the isophotes failed, `fallback_catalog`, `fallback_moments` or `fallback_default` |
+| `centre` | | centre window: `anchored` (around the z = 0 centre), `chained` (2025) or `free`; tables written before this column are read as `chained` |
 | `z` | | simulated redshift of the frame |
 | `status`, `error` | | `ok` or `failed`; the error message of a failed fit |
 | `x`, `y` | pixel | centre, in the coordinates of the fitting program (see below) |
-| `magnitude` | mag | total magnitude (GALFIT only) |
-| `i_e` | counts/pixel | surface brightness at R_e (IMFIT only) |
+| `magnitude` | mag | total magnitude: fitted by GALFIT; for IMFIT derived from I_e, R_e, n and q (Sérsic integral, no error) |
+| `i_e` | counts/pixel | surface brightness at R_e: fitted by IMFIT; for GALFIT derived from the magnitude (no error) |
 | `r_e` | pixel | effective radius |
 | `n` | | Sérsic index |
 | `axis_ratio`, `ellipticity` | | b/a and 1 − b/a (both filled for both programs) |
@@ -80,8 +107,8 @@ Notes on some columns:
   `PA − 180`).
 - **kpc scale.** At stage A the frames keep their native resolution, so every frame uses the
   scale of the galaxy's local redshift (`redshift_frame`, `cosmology` in the configuration;
-  `cmod.cosmology`). Once frames are resampled to their redshift (stage C), each frame will
-  use its own z, except z = 0, which keeps the local one.
+  `cmod.cosmology`). The injected models of stage B use the scale at each frame's own z
+  ([injection.md](injection.md)).
 
 ## Differences from the 2025 tables
 

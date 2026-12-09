@@ -1,10 +1,11 @@
 """Run configuration: one validated model, loaded from YAML files layered over the defaults.
 
 The defaults live in :class:`RunConfig` (they reproduce the 2025 runs); a run YAML only lists
-what changes. ``configs/defaults.yaml`` is a dump of the defaults for reference
-(``cmod config --defaults``), kept in sync by a test. The settings of the migrated layers
-(isophotes, initial conditions, PSF, GALFIT constraints, IMFIT limits, cosmology) are their own
-dataclasses, validated here by pydantic: an unknown key or an invalid value is an error.
+what changes. ``configs/defaults/A_fit.yaml`` is a dump of the defaults for reference
+(``cmod config --defaults``, :mod:`cmod.defaults`), kept in sync by a test. The settings of
+the migrated layers (isophotes, initial conditions, PSF, GALFIT constraints, IMFIT limits,
+cosmology) are their own dataclasses, validated here by pydantic: an unknown key or an invalid
+value is an error.
 
 Relative paths in the configuration are relative to the current working directory.
 """
@@ -12,6 +13,7 @@ Relative paths in the configuration are relative to the current working director
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -29,7 +31,7 @@ from pydantic import (
 
 from cmod import catalogs
 from cmod.cosmology import DEFAULT_COSMOLOGY, Cosmology, RedshiftFrame
-from cmod.fitting import FitBackend
+from cmod.fitting import CentreMode, FitBackend
 from cmod.fitting.galfit import GalfitBackend, GalfitConstraints
 from cmod.fitting.imfit import INOUT_LIMITS, PSF_NAME, ImfitBackend, ImfitLimits, ImfitSetup
 from cmod.initial_conditions import ProfileFitSettings, manual_guess
@@ -47,7 +49,10 @@ __all__ = [
     "RunConfig",
     "dump_config",
     "load_config",
+    "load_model",
+    "merge_settings",
     "parse_override",
+    "read_yaml",
 ]
 
 Program = Literal["galfit", "imfit"]
@@ -68,6 +73,11 @@ class PsfFile(_Strict):
     path: FilePath
 
 
+PA_HALF_WIDTH = 90.0
+"""Default IMFIT PA window: ±90 deg around the start (2025: fixed ``[0, 180]`` / ``[1, 179]``,
+``pa_half_width: null``). GALFIT needs none: it wraps the PA across +-90 by itself."""
+
+
 class GalfitConfig(_Strict):
     """GALFIT settings."""
 
@@ -77,19 +87,31 @@ class GalfitConfig(_Strict):
 
 
 class ImfitConfig(_Strict):
-    """IMFIT settings (``gain``, ``readnoise``, ``sky``: the 2025 values, see the backlog)."""
+    """IMFIT settings (``gain``, ``readnoise``, ``sky``: the 2025 values, see the backlog).
+
+    The limits are those of 2025 except the PA window, ±``PA_HALF_WIDTH`` around the start.
+    """
 
     gain: PositiveFloat = 4.76
     readnoise: float = Field(default=5.0625, ge=0)
     sky: float = 100
-    first_limits: ImfitLimits = ImfitLimits()
-    inout_limits: ImfitLimits = INOUT_LIMITS
+    first_limits: ImfitLimits = ImfitLimits(pa_half_width=PA_HALF_WIDTH)
+    inout_limits: ImfitLimits = replace(INOUT_LIMITS, pa_half_width=PA_HALF_WIDTH)
     timeout: PositiveFloat = Field(default=600.0, description="seconds per fit")
+    max_threads: PositiveInt | None = Field(
+        default=1, description="IMFIT --max-threads (null: every core, 2025; slower here)"
+    )
     executable: str = "imfit"
 
 
 class RunConfig(_Strict):
-    """Everything a run needs; the defaults reproduce the 2025 stage-A runs."""
+    """Everything a run needs; the defaults reproduce the 2025 stage-A runs except ``centre``
+    and ``peak_smoothing`` (``chained`` and ``null`` in 2025).
+
+    ``centre: chained`` gives the 2025 behaviour (the centre window follows the inout chain
+    and can drift by one window per frame); the default ``anchored`` keeps it around the z=0
+    centre in every frame; ``free`` leaves the centre unconstrained.
+    """
 
     # what to run
     name: str = Field(default="run", pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -113,8 +135,16 @@ class RunConfig(_Strict):
     # analysis (median_kernel and inout give the four modes of the bachelor thesis)
     median_kernel: PositiveInt | None = 3
     inout: bool = True
+    centre: CentreMode = "anchored"
     initial_conditions: Literal["isophotes", "catalog"] = "isophotes"
+    initial_fallback: bool = Field(
+        default=True,
+        description="if the isophotes fail: catalogue values, then moments, then a default start",
+    )
     crop_factor: PositiveInt = 10
+    peak_smoothing: PositiveFloat | None = Field(
+        default=3.0, description="sigma (px) of the smoothing before the z=0 maximum; null: 2025"
+    )
     ellipse: EllipseFitSettings = EllipseFitSettings()
     profile: ProfileFitSettings = ProfileFitSettings()
     psf: MoffatPsf | PsfFile = MoffatPsf()
@@ -159,22 +189,26 @@ class RunConfig(_Strict):
         """Settings of :func:`cmod.pipeline.run_cube` for one galaxy.
 
         With ``initial_conditions: catalog`` the z=0 start is the galaxy's ``manual_initial``
-        (``cmod/data/galaxies.yaml``) instead of the isophotes.
+        (``cmod/data/galaxies.yaml``) instead of the isophotes; with the isophotes, the same
+        values are the first fallback if they fail (``initial_fallback``).
         """
-        guess = None
-        if self.initial_conditions == "catalog":
-            manual = catalogs.galaxy_info(galaxy).manual_initial
-            guess = manual_guess(manual.r_e, manual.n, manual.axis_ratio, manual.pa_deg)
+        manual = catalogs.galaxy_info(galaxy).manual_initial
+        catalogue = manual_guess(manual.r_e, manual.n, manual.axis_ratio, manual.pa_deg)
+        guess = catalogue if self.initial_conditions == "catalog" else None
         return CubeSettings(
             pixel_scale=self.pixel_scale,
             zeropoint=self.zeropoint,
             median_kernel=self.median_kernel,
             crop_factor=self.crop_factor,
+            peak_smoothing=self.peak_smoothing,
             ellipse=self.ellipse,
             profile=self.profile,
             psf=self.psf.path if isinstance(self.psf, PsfFile) else self.psf,
             inout=self.inout,
+            centre=self.centre,
             initial_guess=guess,
+            fallback=self.initial_fallback,
+            fallback_guess=catalogue,
             max_frames=self.max_frames,
             keep_workdirs=self.keep_workdirs,
         )
@@ -190,7 +224,11 @@ class RunConfig(_Strict):
                 executable=self.galfit.executable,
             )
         setup = ImfitSetup(
-            psf=PSF_NAME, gain=self.imfit.gain, readnoise=self.imfit.readnoise, sky=self.imfit.sky
+            psf=PSF_NAME,
+            gain=self.imfit.gain,
+            readnoise=self.imfit.readnoise,
+            sky=self.imfit.sky,
+            max_threads=self.imfit.max_threads,
         )
         return ImfitBackend(
             galaxy=galaxy,
@@ -202,18 +240,18 @@ class RunConfig(_Strict):
         )
 
 
-def _merge(base: dict[str, Any], update: Mapping[str, Any]) -> dict[str, Any]:
+def merge_settings(base: dict[str, Any], update: Mapping[str, Any]) -> dict[str, Any]:
     """Recursive dict update: nested mappings merge, everything else replaces."""
     out = dict(base)
     for key, value in update.items():
         if isinstance(value, Mapping) and isinstance(out.get(key), dict):
-            out[key] = _merge(out[key], value)
+            out[key] = merge_settings(out[key], value)
         else:
             out[key] = value
     return out
 
 
-def _read_yaml(path: Path) -> dict[str, Any]:
+def read_yaml(path: Path) -> dict[str, Any]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -241,25 +279,36 @@ def parse_override(text: str) -> dict[str, Any]:
     return value
 
 
-def load_config(
-    paths: Iterable[Path] = (), overrides: Iterable[Mapping[str, Any]] = ()
-) -> RunConfig:
-    """Defaults, then each YAML file in order, then each override.
+def load_model[M: BaseModel](
+    model: type[M], paths: Iterable[Path] = (), overrides: Iterable[Mapping[str, Any]] = ()
+) -> M:
+    """A configuration model: defaults, then each YAML file in order, then each override.
 
     Raises:
         ConfigError: if a file cannot be read or the result is not a valid configuration.
     """
     data: dict[str, Any] = {}
     for path in paths:
-        data = _merge(data, _read_yaml(path))
+        data = merge_settings(data, read_yaml(path))
     for override in overrides:
-        data = _merge(data, override)
+        data = merge_settings(data, override)
     try:
-        return RunConfig.model_validate(data)
+        return model.model_validate(data)
     except ValidationError as exc:
         raise ConfigError(f"invalid configuration:\n{exc}") from exc
     except KeyError as exc:  # unknown galaxy or filter
         raise ConfigError(f"invalid configuration: {exc.args[0]}") from exc
+
+
+def load_config(
+    paths: Iterable[Path] = (), overrides: Iterable[Mapping[str, Any]] = ()
+) -> RunConfig:
+    """Run configuration: defaults, then each YAML file in order, then each override.
+
+    Raises:
+        ConfigError: if a file cannot be read or the result is not a valid configuration.
+    """
+    return load_model(RunConfig, paths, overrides)
 
 
 class _Dumper(yaml.SafeDumper):
@@ -274,7 +323,10 @@ def _represent_list(dumper: yaml.SafeDumper, data: list[Any]) -> yaml.Node:
 _Dumper.add_representer(list, _represent_list)
 
 
-def dump_config(config: RunConfig) -> str:
-    """The configuration as YAML (every setting, after applying the defaults)."""
-    data = config.model_dump(mode="json")
+def dump_config(config: BaseModel, include: set[str] | None = None) -> str:
+    """The configuration as YAML (every setting, after applying the defaults).
+
+    ``include``: only these top-level keys (in the model's order).
+    """
+    data = config.model_dump(mode="json", include=include)
     return yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=100)

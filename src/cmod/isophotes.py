@@ -14,6 +14,7 @@ import numpy as np
 from astropy.table import Table
 from numpy.typing import NDArray
 from photutils.isophote import Ellipse, EllipseGeometry
+from scipy import ndimage
 
 __all__ = [
     "CentralPeak",
@@ -34,7 +35,7 @@ class IsophoteFitError(RuntimeError):
 
 @dataclass(frozen=True)
 class CentralPeak:
-    """Brightest pixel near the image centre (0-based array indices)."""
+    """Galaxy centre near the image centre (0-based array indices) and the frame value there."""
 
     row: int
     col: int
@@ -46,33 +47,63 @@ class CentralPeak:
         return float(self.col + 1), float(self.row + 1)
 
 
-def central_peak(frame: FloatArray, crop_factor: int = 10) -> CentralPeak:
-    """Brightest pixel of the central region of a frame, used as the galaxy centre.
+def central_peak(
+    frame: FloatArray, crop_factor: int = 10, smoothing: float | None = None
+) -> CentralPeak:
+    """Brightest point of the central region of a frame, used as the galaxy centre.
 
     The central region spans ``n // crop_factor`` pixels on each side of the centre along each
     axis, so that bright sources near the edges are ignored. NaNs are ignored.
 
+    Args:
+        frame: 2-D frame (NaN where there is no data).
+        crop_factor: size of the central region (see above).
+        smoothing: sigma (pixels) of a Gaussian applied before looking for the maximum, so
+            that the centre is the peak of the light distribution and not a single bright
+            pixel or a compact knot (in the rest-frame UV a star-forming knot can outshine the
+            nucleus pixel by pixel). NaNs do not spread: the smoothing is normalised by the
+            smoothed mask of valid pixels. Among pixels with the same maximum the one closest
+            to the image centre (``n // 2`` along each axis) is taken. ``None`` reproduces
+            2025 (see the note).
+
+    Returns:
+        The position and the value of the (unsmoothed) frame there.
+
     Note:
-        As in the 2025 code, the position is the *first* pixel of the whole frame with that
-        value (row-major order), which is the central one unless the same value also appears
-        earlier in the frame.
+        With ``smoothing=None``, as in the 2025 code, the position is the *first* pixel of the
+        whole frame with the maximum value (row-major order), which is the central one unless
+        the same value also appears earlier in the frame. Voronoi cells and the median filter
+        repeat values, so it can even fall just outside the central region.
     """
     frame = np.asarray(frame)
     if frame.ndim != 2:
         raise ValueError(f"expected a 2-D frame, got {frame.ndim} dimensions")
     if crop_factor < 1:
         raise ValueError(f"crop_factor must be a positive integer, got {crop_factor}")
+    if smoothing is not None and not smoothing > 0:
+        raise ValueError(f"smoothing must be a positive sigma or None, got {smoothing}")
     n_rows, n_cols = frame.shape
     half_rows, half_cols = n_rows // crop_factor, n_cols // crop_factor
-    centre = frame[
-        n_rows // 2 - half_rows : n_rows // 2 + half_rows,
-        n_cols // 2 - half_cols : n_cols // 2 + half_cols,
-    ]
+    row0, col0 = n_rows // 2 - half_rows, n_cols // 2 - half_cols
+    region = (slice(row0, n_rows // 2 + half_rows), slice(col0, n_cols // 2 + half_cols))
+    centre = frame[region]
     if centre.size == 0 or np.isnan(centre).all():
         raise ValueError("the central region of the frame is empty or all NaN")
-    value = np.nanmax(centre)
-    rows, cols = np.nonzero(frame == value)
-    return CentralPeak(row=int(rows[0]), col=int(cols[0]), value=float(value))
+    if smoothing is None:
+        value = np.nanmax(centre)
+        rows, cols = np.nonzero(frame == value)
+        return CentralPeak(row=int(rows[0]), col=int(cols[0]), value=float(value))
+
+    valid = np.isfinite(frame)
+    data = ndimage.gaussian_filter(np.where(valid, frame, 0.0), smoothing, mode="constant")
+    weight = ndimage.gaussian_filter(valid.astype(float), smoothing, mode="constant")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        smooth = np.where(valid, data / weight, np.nan)[region]
+    rows, cols = np.nonzero(smooth == np.nanmax(smooth))
+    rows, cols = rows + row0, cols + col0
+    best = int(np.argmin((rows - n_rows // 2) ** 2 + (cols - n_cols // 2) ** 2))
+    row, col = int(rows[best]), int(cols[best])
+    return CentralPeak(row=row, col=col, value=float(frame[row, col]))
 
 
 def _default_pa_grid() -> tuple[float, ...]:
