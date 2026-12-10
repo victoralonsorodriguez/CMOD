@@ -176,3 +176,22 @@ def test_the_other_photometric_parameter_is_derived_with_the_zero_point() -> Non
     assert math.isnan(float(row["i_e_err"]))  # type: ignore[arg-type]
     df = _cube("imfit", IMFIT)  # cube_frame passes the zero point of the cube settings
     assert np.isfinite(df["magnitude"].iloc[0])
+
+
+def test_a_parameter_on_a_limit_of_the_fit_is_noted() -> None:
+    from dataclasses import replace
+
+    # anchored window [176, 178] x [158, 160]; x pinned at 178, n near (not on) its limit
+    pinned = replace(GALFIT, model=replace(GALFIT.model, x=178.0, n=5.99),
+                     bounds={"x": (176.0, 178.0), "y": (158.0, 160.0), "n": (0.6, 6.0),
+                             "r_e": (1.0, 2000.0)})  # fmt: skip
+    assert _row(pinned)["at_limit"] == "x"
+    small = replace(pinned, model=replace(pinned.model, x=177.0, r_e=1.0005))
+    assert _row(small)["at_limit"] == "r_e"  # 1e-3 of the limit, not of the 2000 px range
+    assert _row(replace(small, model=replace(small.model, r_e=1.5)))["at_limit"] == ""
+    assert _row(GALFIT)["at_limit"] == "" and _row(None, "failed", "x")["at_limit"] == ""
+
+
+def test_tables_without_at_limit_are_still_read(tmp_path: Path) -> None:
+    _cube("galfit", GALFIT).drop(columns="at_limit").to_parquet(tmp_path / "M84.parquet")
+    assert (read_results(tmp_path / "M84.parquet")["at_limit"] == "").all()

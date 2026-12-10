@@ -209,3 +209,17 @@ def test_two_starts_with_the_same_chi2_and_different_sizes_are_flagged() -> None
     worse = FitResult(model=replace(model, r_e=3.0), errors={}, chi2=150.0, chi2_nu=1.5)
     assert _degenerate(best, [("a", best), ("b", same)])
     assert not _degenerate(best, [("a", best), ("b", worse), ("c", None)])
+
+
+def test_stage_c_rows_note_the_parameters_on_a_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refit(image, sigma, start, grid, psf, program, workdir, mask=None, settings=None):  # type: ignore[no-untyped-def]
+        model = replace(start, n=8.0)  # pinned on the upper n limit of the refit
+        return FitResult(model=model, errors={}, chi2=1.0, chi2_nu=1.0,
+                         bounds={"n": (0.2, 8.0), "r_e": (0.3, 1000.0)})  # fmt: skip
+
+    monkeypatch.setattr(recovery_cube, "refit", refit)
+    cube, truth = _cube_and_truth()
+    df = recovery_frame(recover_cube(cube, truth, GRID, np.ones((1, 1)), "galfit", tmp_path))
+    assert (df["at_limit"] == "n").all()

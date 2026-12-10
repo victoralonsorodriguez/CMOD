@@ -114,23 +114,15 @@ def config_text(
     """
     if model.i_e is None or model.ellipticity is None:
         raise ValueError("IMFIT needs I_e and the ellipticity of the initial model")
-    lim = limits or ImfitLimits()
+    b = parameter_bounds(model, limits, centre)
     x, y = model.x, model.y
-    if lim.i_e_factor is None:
-        i_e_range = _range(lim.i_e_low, round(model.i_e + lim.i_e_offset, 3))
-    else:
-        i_e_range = _range(model.i_e / lim.i_e_factor, model.i_e * lim.i_e_factor)
-    if lim.pa_half_width is None:
-        pa_range = _range(*lim.pa_deg)
-    else:
-        pa_range = _range(model.pa_deg - lim.pa_half_width, model.pa_deg + lim.pa_half_width)
-    bounds = centre.bounds(x, y, lim.centre_offset)
-    if bounds is None:
+    if "x" not in b:
         x_line, y_line = f"X0    {format_number(x)}\n", f"Y0    {format_number(y)}\n"
     else:
-        (x0, x1), (y0, y1) = bounds
+        (x0, x1), (y0, y1) = b["x"], b["y"]
         if not (x0 <= x <= x1 and y0 <= y <= y1):
-            raise ValueError(f"initial centre ({x}, {y}) outside the centre window {bounds}")
+            raise ValueError(f"initial centre ({x}, {y}) outside the centre window "
+                             f"{(b['x'], b['y'])}")  # fmt: skip
         x_line = f"X0    {format_number(x)}    {_range(x0, x1)}\n"
         y_line = f"Y0    {format_number(y)}    {_range(y0, y1)}\n"
     return (
@@ -138,12 +130,35 @@ def config_text(
         f"{x_line}"
         f"{y_line}"
         "FUNCTION Sersic\n"
-        f"PA    {format_number(model.pa_deg)}    {pa_range}\n"
-        f"ell    {format_number(model.ellipticity)}    {_range(*lim.ellipticity)}\n"
-        f"n    {format_number(model.n)}    {_range(*lim.n)}\n"
-        f"I_e    {format_number(model.i_e)}    {i_e_range}\n"
-        f"r_e    {format_number(model.r_e)}    {_range(*lim.r_e)}\n"
+        f"PA    {format_number(model.pa_deg)}    {_range(*b['pa_deg'])}\n"
+        f"ell    {format_number(model.ellipticity)}    {_range(*b['ellipticity'])}\n"
+        f"n    {format_number(model.n)}    {_range(*b['n'])}\n"
+        f"I_e    {format_number(model.i_e)}    {_range(*b['i_e'])}\n"
+        f"r_e    {format_number(model.r_e)}    {_range(*b['r_e'])}\n"
     )
+
+
+def parameter_bounds(
+    model: SersicModel, limits: ImfitLimits | None = None, centre: CentreConstraint = CHAINED
+) -> dict[str, tuple[float, float]]:
+    """Absolute limits of every parameter of a fit started from ``model`` (no ``x``, ``y``
+    with a free centre), as :func:`config_text` writes them."""
+    if model.i_e is None:
+        raise ValueError("IMFIT needs I_e of the initial model")
+    lim = limits or ImfitLimits()
+    if lim.i_e_factor is None:
+        i_e = (float(lim.i_e_low), round(model.i_e + lim.i_e_offset, 3))
+    else:
+        i_e = (model.i_e / lim.i_e_factor, model.i_e * lim.i_e_factor)
+    if lim.pa_half_width is None:
+        pa = (float(lim.pa_deg[0]), float(lim.pa_deg[1]))
+    else:
+        pa = (model.pa_deg - lim.pa_half_width, model.pa_deg + lim.pa_half_width)
+    bounds: dict[str, tuple[float, float]] = {}
+    if (window := centre.bounds(model.x, model.y, lim.centre_offset)) is not None:
+        bounds["x"], bounds["y"] = window
+    return {**bounds, "pa_deg": pa, "ellipticity": lim.ellipticity, "n": lim.n, "i_e": i_e,
+            "r_e": lim.r_e}  # fmt: skip
 
 
 def inout_start(previous: SersicModel, pa_guard: bool = True) -> SersicModel:
@@ -328,7 +343,7 @@ class ImfitBackend:
         fits.writeto(workdir / FRAME_NAME, frame, header=header)
         limits = self.first_limits if first else self.inout_limits
         (workdir / CONFIG_NAME).write_text(config_text(self.galaxy, start, limits, centre))
-        return run_imfit(
+        result = run_imfit(
             workdir,
             FRAME_NAME,
             CONFIG_NAME,
@@ -336,3 +351,4 @@ class ImfitBackend:
             timeout=self.timeout,
             executable=self.executable,
         )
+        return replace(result, bounds=parameter_bounds(start, limits, centre))

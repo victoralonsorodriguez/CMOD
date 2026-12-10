@@ -190,3 +190,16 @@ def test_constraints_text_centre_modes() -> None:
     free = galfit.constraints_text(None, CentreConstraint("free")).splitlines()
     assert not [line for line in free if line.startswith(("1 x", "1 y"))]
     assert "1 n 0.6 to 6 #polis email correction " in free  # the rest is unchanged
+
+
+def test_parameter_bounds_follow_the_constraints_file() -> None:
+    from cmod.fitting.base import CentreConstraint
+    from cmod.fitting.galfit import parameter_bounds
+
+    start = SersicModel(x=100.5, y=90.0, r_e=20, n=2, pa_deg=10, magnitude=12.0, axis_ratio=0.5)
+    chained = parameter_bounds(start)
+    assert chained["x"] == (99.5, 101.5) and chained["magnitude"] == (11.0, 13.0)
+    assert chained["n"] == (0.6, 6) and chained["pa_deg"] == (-90.0, 90.0)
+    anchored = parameter_bounds(start, centre=CentreConstraint("anchored", (177.0, 159.0)))
+    assert anchored["x"] == (176.0, 178.0) and anchored["y"] == (158.0, 160.0)
+    assert "x" not in parameter_bounds(start, centre=CentreConstraint("free"))

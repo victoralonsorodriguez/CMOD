@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+import math
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -26,6 +27,7 @@ __all__ = [
     "FitError",
     "FitResult",
     "SersicModel",
+    "at_limit",
     "format_number",
     "run_tool",
 ]
@@ -137,6 +139,8 @@ class FitResult:
         chi2, chi2_nu: chi-squared and reduced chi-squared.
         suspect: parameters the program flagged as problematic (GALFIT ``*value*``).
         flags: program warnings as reported (GALFIT ``FLAGS`` header).
+        bounds: the absolute limits the fit had, by :class:`SersicModel` field name (empty if
+            unknown); :func:`at_limit` tells which parameters ended on one.
     """
 
     model: SersicModel
@@ -145,6 +149,24 @@ class FitResult:
     chi2_nu: float
     suspect: frozenset[str] = frozenset()
     flags: tuple[str, ...] = field(default_factory=tuple)
+    bounds: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+
+
+def at_limit(result: FitResult) -> tuple[str, ...]:
+    """Parameters of the best fit on (or within a hair of) a limit of the fit, in the order of
+    ``result.bounds``. The tolerance is 1e-3 of the range, and at most 1e-3 of the limit
+    itself (a wide R_e range must not flag every small radius)."""
+    names = []
+    for name, (low, high) in result.bounds.items():
+        value = getattr(result.model, name, None)
+        if value is None or not math.isfinite(value):
+            continue
+        width = high - low
+        for bound in (low, high):
+            if abs(value - bound) <= min(1e-3 * width, 1e-3 * max(abs(bound), 1.0)):
+                names.append(name)
+                break
+    return tuple(names)
 
 
 def format_number(value: float) -> str:

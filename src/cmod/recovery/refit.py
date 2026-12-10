@@ -156,7 +156,8 @@ def _galfit(
         timeout=settings.timeout,
         executable=settings.galfit_executable,
     )
-    return replace(result, model=complete(result.model, grid.zeropoint))
+    bounds = galfit.parameter_bounds(start, settings.galfit_constraints)
+    return replace(result, model=complete(result.model, grid.zeropoint), bounds=bounds)
 
 
 def _imfit(
@@ -183,4 +184,5 @@ def _imfit(
         timeout=settings.timeout,
         executable=settings.imfit_executable,
     )
-    return replace(result, model=complete(result.model, grid.zeropoint))
+    bounds = imfit.parameter_bounds(start, settings.imfit_limits)
+    return replace(result, model=complete(result.model, grid.zeropoint), bounds=bounds)

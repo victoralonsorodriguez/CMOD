@@ -185,3 +185,17 @@ def test_command_limits_the_threads_only_when_asked() -> None:
     assert "--max-threads" not in default  # the 2025 command
     one = imfit.command("imfit", "f", "c", imfit.ImfitSetup(psf="p", max_threads=1), "m", "r")
     assert one[-2:] == ["--max-threads", "1"]
+
+
+def test_parameter_bounds_are_those_of_the_config_file() -> None:
+    from cmod.fitting.base import CentreConstraint
+    from cmod.fitting.imfit import ImfitLimits, config_text, parameter_bounds
+
+    start = SersicModel(x=100.0, y=90.0, r_e=20, n=2, pa_deg=40, i_e=5.0, ellipticity=0.3)
+    limits = ImfitLimits(pa_half_width=90)
+    centre = CentreConstraint("anchored", (100.5, 90.5))
+    bounds = parameter_bounds(start, limits, centre)
+    assert bounds["x"] == (99.5, 101.5) and bounds["pa_deg"] == (-50, 130)
+    assert bounds["i_e"] == (1.0, 55.0)
+    text = config_text("g", start, limits, centre)
+    assert "X0    100    99.5,101.5" in text and "PA    40    -50,130" in text

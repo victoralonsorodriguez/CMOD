@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from cmod.fitting.base import FitError, FitResult, SersicModel
+from cmod.fitting.base import FitError, FitResult, SersicModel, at_limit
 from cmod.recovery.refit import Program, RefitSettings, refit
 from cmod.recovery.starts import (
     MultiStart,
@@ -52,7 +52,7 @@ RECOVERY_COLUMNS = (
     *TRUTH_KEPT, "realization", "seed", "stage", "status", "reason", "start_mode", "starts",
     *(f"start_{p}" for p in START_PARAMETERS),
     *(c for p in PARAMETERS for c in (p, f"{p}_err")),
-    "r_e_arcsec", "r_e_kpc", "chi2", "chi2_nu", "suspect", "flags", "seconds",
+    "r_e_arcsec", "r_e_kpc", "chi2", "chi2_nu", "suspect", "flags", "at_limit", "seconds",
 )  # fmt: skip
 """Columns of the stage-C results: the truth, the start and the recovered parameters."""
 
@@ -170,6 +170,7 @@ def _fitted(result: FitResult, grid: TargetGrid, kpc_per_arcsec: float) -> dict[
     row["chi2"], row["chi2_nu"] = result.chi2, result.chi2_nu
     row["suspect"] = ",".join(sorted(result.suspect))
     row["flags"] = " ".join(result.flags)
+    row["at_limit"] = " ".join(at_limit(result))
     return row
 
 
