@@ -44,7 +44,7 @@ from cmod.config import PROGRAMS, ConfigError, Program, dump_config, load_model
 from cmod.provenance import md5sum
 from cmod.recovery.cube import recover_cube, recovery_frame
 from cmod.recovery.refit import RefitSettings
-from cmod.recovery.starts import Perturbation, StartMode
+from cmod.recovery.starts import MultiStart, Perturbation, StartMode
 from cmod.runtime import (
     LOGS,
     Manifest,
@@ -108,6 +108,9 @@ class RecoverConfig(BaseModel):
     """Start of the first plane (and after a failure) with ``start: inout``."""
     perturbation: Perturbation = Field(default_factory=Perturbation)
     """Of the ``perturbed_truth`` start."""
+    multistart: MultiStart = Field(default_factory=MultiStart)
+    """Extra starts of a plane whose first fit has chi2_nu above ``accept_chi2_nu``; the fit
+    with the lowest chi-squared is kept (``enabled: false``: one start per plane)."""
     timeout: float = Field(default=600.0, gt=0)
     imfit_max_threads: int | None = Field(default=1, gt=0)
     """IMFIT ``--max-threads`` (null: every core; much slower on these images)."""
@@ -187,6 +190,7 @@ def _recover(
             perturbation=config.perturbation, settings=settings,
             realization=task.realization, label=task.label,
             keep_workdirs=config.keep_workdirs, on_plane=on_progress,
+            multistart=config.multistart,
         )  # fmt: skip
         table = recovery_frame(rows)
         task.table.parent.mkdir(parents=True, exist_ok=True)

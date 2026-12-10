@@ -19,6 +19,12 @@ perturbation:
   axis_ratio: 0.1
   pa_deg: 10.0
   centre: 0.5
+multistart:
+  enabled: true
+  accept_chi2_nu: 1.2
+  n: [1.0, 4.0]
+  previous: true
+  min_r_e: 0.5
 timeout: 600.0
 imfit_max_threads: 1
 workers: 1

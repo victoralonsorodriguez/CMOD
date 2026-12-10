@@ -266,7 +266,9 @@ Settings of stage B (`--set KEY=VALUE` or YAML; defaults in parentheses): `on_li
 (301, odd), `background.kind` (`gaussian` with `background.sigma`, 0.001, or `depth` from the
 catalogue's 1σ limit or `background.sb_limit`), `extensions` of the synthetic cubes,
 `workers`, `csv`, `keep_workdirs`. Settings of stage C: `start` (`moments`, `isophotes`,
-`perturbed_truth`, `inout`), `inout_first`, `perturbation`, `timeout`, `imfit_max_threads`
+`perturbed_truth`, `inout`), `inout_first`, `multistart` (more starts when the first fit has
+chi2_nu above 1.2; the lowest chi-squared wins, see injection.md), `perturbation`, `timeout`,
+`imfit_max_threads`
 (1), the selection, `workers`, `csv`, `keep_workdirs`.
 
 The synthetic cubes (`B_synthetic/synthetic/*.fits`) open directly in DS9 as cubes (one plane

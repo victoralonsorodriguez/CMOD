@@ -179,6 +179,22 @@ synthetic/<galaxy>_<filter>_<program>_r00.fits
   galaxy at one z only. `inout` only helps convergence: the images of a (cube, program,
   realization) run in order and an error propagates to the next z, so it is an option, not
   the default.
+- Several starts (`multistart`, on by default; decided 2026-12-09). A fit can end in a local
+  minimum set by its start: without noise (`background.sigma = 1e-7`) GALFIT recovered the
+  truth of M84 in V at every z, but IMFIT, started from the moments of a source smaller than
+  the PSF (R_e 2.1 px measured, 0.71 px true), converged at n + 1 and R_e + 25 %, chi2_nu 1350
+  against 1.00 at the truth. So a plane whose first fit has `chi2_nu > accept_chi2_nu` (1.2: the
+  sigma map is the injected noise, so a good fit has chi2_nu near 1) or fails is fitted again
+  from: the previous plane's fit rescaled (`previous`), then the first start with R_e minus the
+  PSF half-light radius in quadrature (at least `min_r_e`, 0.5 px) and n each of `n` (1, 4),
+  until one reaches the threshold. The fit with the lowest chi-squared is kept; both programs
+  are treated alike. The results keep every attempt (`starts`: label and chi2_nu), the winner
+  in `start_mode` (`moments+previous`, `moments+psf_n1`…) and the flag `multistart_degenerate` when another start
+  ended with the same chi-squared (within 1 %) but R_e or n apart (10 %, 0.3).
+  Acceptance (M84, V, no noise): IMFIT R_e/true from 1.21 [1.03, 1.26] to 1.000 [1.000,
+  1.000] and n − true from +0.99 to 0.00 (93 of 109 planes needed more starts, stage C 50 %
+  slower); GALFIT unchanged (every first fit good). The only planes off by more than 2 % are
+  z ≥ 5.3, R_e below half a pixel, with chi2_nu ≈ 1: the data do not constrain them.
 - Constraints of their own, wider than those of stage A (which hold magnitude and centre
   within ±1).
 - A failed fit stays in the table with its status, like stage A.
@@ -250,6 +266,7 @@ and of stage C:
 ```yaml
 start: moments                    # or isophotes, perturbed_truth, inout
 inout_first: moments              # first z of the inout chain
+multistart: {enabled: true, accept_chi2_nu: 1.2, n: [1, 4], previous: true, min_r_e: 0.5}
 imfit_max_threads: 1              # IMFIT --max-threads (null: every core, much slower)
 perturbation: {r_e: 0.2, n: 0.3, magnitude: 0.3, axis_ratio: 0.1, pa_deg: 10}
 realizations: all                 # or a list of indices; also galaxies, filters, redshifts

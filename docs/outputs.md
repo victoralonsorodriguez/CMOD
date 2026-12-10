@@ -34,7 +34,8 @@ C_recovery/        stage C, refit of the synthetic cubes (cmod recover)
   config.yaml      resolved stage-C configuration
   manifest.json    the stage-B run it starts from, every task, the result files
   results/<galaxy>.parquet  one row per filter, program, z and realization: the truth
-                   columns intrinsic_* and true_*, the start start_*, the recovered
+                   columns intrinsic_* and true_*, the start start_* (start_mode: the start
+                   that won, starts: every attempt with its chi2_nu), the recovered
                    parameters with errors, status, reason, chi2_nu
   checkpoints/     each cube's table as soon as it ends; removed once results/ is
                    written, kept if the stage is interrupted (--resume)
@@ -94,6 +95,7 @@ concatenated and compared. Read them with
 | `chi2`, `chi2_nu` | | χ² and reduced χ² of the fit |
 | `suspect` | | parameters GALFIT marked as unreliable (`*value*` in its output), comma-separated; their values are kept |
 | `flags` | | GALFIT warning flags (`FLAGS` header), space-separated |
+| `at_limit` | | parameters that ended on a limit of the fit (centre window, magnitude window, n, R_e, q, PA, I_e), space-separated; empty if none. In M84 the centre often ends on the ±1 px window at z ≳ 1 (the rest-frame UV light is off-centre); widening it to ±4 px changed R_e by < 4 % and n by < 0.07 (2026-12-09). Also in stage C |
 | `seconds` | s | wall time of the fit |
 
 A failed fit has NaN in every fitted column. Derived values are not rounded.

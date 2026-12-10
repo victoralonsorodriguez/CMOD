@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -99,6 +99,23 @@ def constraints_text(
         f"1 q {c.axis_ratio[0]} to {c.axis_ratio[1]} \n"
         f"1 pa {c.pa_deg[0]} to {c.pa_deg[1]}"
     )
+
+
+def parameter_bounds(
+    start: SersicModel,
+    constraints: GalfitConstraints | None = None,
+    centre: CentreConstraint = CHAINED,
+) -> dict[str, tuple[float, float]]:
+    """Absolute limits of every parameter of a fit started from ``start`` with the constraints
+    of :func:`constraints_text` (no ``x``, ``y`` with a free centre)."""
+    c = constraints or GalfitConstraints()
+    bounds: dict[str, tuple[float, float]] = {}
+    if (window := centre.bounds(start.x, start.y, c.centre_offset)) is not None:
+        bounds["x"], bounds["y"] = window
+    if start.magnitude is not None:
+        bounds["magnitude"] = (start.magnitude + c.magnitude_offset[0],
+                               start.magnitude + c.magnitude_offset[1])  # fmt: skip
+    return {**bounds, "n": c.n, "r_e": c.r_e, "axis_ratio": c.axis_ratio, "pa_deg": c.pa_deg}
 
 
 @dataclass(frozen=True)
@@ -281,4 +298,5 @@ class GalfitBackend:
             constraints=CONSTRAINTS_NAME,
         )
         (workdir / FEEDME_NAME).write_text(feedme_text(FRAME_NAME, OUTPUT_NAME, setup, start))
-        return run_galfit(workdir, FEEDME_NAME, OUTPUT_NAME, self.timeout, self.executable)
+        result = run_galfit(workdir, FEEDME_NAME, OUTPUT_NAME, self.timeout, self.executable)
+        return replace(result, bounds=parameter_bounds(start, self.constraints, centre))

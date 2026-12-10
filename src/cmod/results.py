@@ -35,6 +35,7 @@ import pyarrow.parquet as pq
 
 from cmod import catalogs
 from cmod.fitting import FitResult
+from cmod.fitting.base import at_limit
 from cmod.pipeline import CubeResult, FrameFit
 from cmod.provenance import provenance
 from cmod.synthetic.truth import sersic_i_e, sersic_total_flux
@@ -61,9 +62,10 @@ COLUMNS = (
     "initial_conditions", "centre", "z", "status", "error",
     *(c for p in PARAMETERS for c in (p, f"{p}_err")),
     "r_e_arcsec", "r_e_arcsec_err", "kpc_per_arcsec", "r_e_kpc", "r_e_kpc_err",
-    "chi2", "chi2_nu", "suspect", "flags", "seconds",
+    "chi2", "chi2_nu", "suspect", "flags", "at_limit", "seconds",
 )  # fmt: skip
-"""Columns of a results table, in order (``wavelength`` in Å)."""
+"""Columns of a results table, in order (``wavelength`` in Å). ``at_limit``: the fitted
+parameters that ended on a limit of the fit (centre window, n, R_e…), space-separated."""
 
 TEXT_COLUMNS = frozenset(
     {
@@ -79,6 +81,7 @@ TEXT_COLUMNS = frozenset(
         "error",
         "suspect",
         "flags",
+        "at_limit",
     }
 )
 """Columns holding text; all the others are floats."""
@@ -168,7 +171,7 @@ def frame_row(
     }
     if frame_fit.result is None:
         row.update({c: NAN for p in PARAMETERS for c in (p, f"{p}_err")})
-        row.update({"chi2": NAN, "chi2_nu": NAN, "suspect": "", "flags": ""})
+        row.update({"chi2": NAN, "chi2_nu": NAN, "suspect": "", "flags": "", "at_limit": ""})
     else:
         row.update(_parameters(frame_fit.result, zeropoint))
         row.update(
@@ -177,6 +180,7 @@ def frame_row(
                 "chi2_nu": frame_fit.result.chi2_nu,
                 "suspect": ",".join(sorted(frame_fit.result.suspect)),
                 "flags": " ".join(frame_fit.result.flags),
+                "at_limit": " ".join(at_limit(frame_fit.result)),
             }
         )
     r_e, r_e_err = float(row["r_e"]), float(row["r_e_err"])  # type: ignore[arg-type]
@@ -279,6 +283,8 @@ def read_results(path: Path) -> pd.DataFrame:
         df = arrow.to_pandas()
         if "centre" not in df.columns:  # tables written before the centre modes: 2025 chain
             df["centre"] = "chained"
+        if "at_limit" not in df.columns:  # tables written before the limits were recorded
+            df["at_limit"] = ""
         if missing := [c for c in COLUMNS if c not in df.columns]:
             raise ValueError(f"{file} is not a CMOD results table (missing {missing})")
         raw = (arrow.schema.metadata or {}).get(METADATA_KEY)
