@@ -1,0 +1,35 @@
+# Style of the parameter figures of cmod plot (reference data, versioned with the code).
+#
+# parameters: one entry per column of the results tables that can be plotted.
+#   label: axis label (valid LaTeX too: math in $...$, for latex: true)
+#   color, marker, size (points^2), alpha: of its scatter points
+#   log: logarithmic axis (R_e in arcsec: from the local distance at z = 0 to tenths at z > 1)
+#   ratio_colors: of the ratios figures, [to the reddest filter, to z = 0] (2024 colours)
+#   residual: of the comparison figures, difference (default) or ratio (sizes)
+#   period: of an angle, to wrap its residual (PA: 180)
+# pairs: the figures made by default, one per pair: [left axis, right axis].
+# comparison: parameters of the stage-C comparison figures (truth and recovered on one axis).
+#
+# Colours follow the 2024 figures (left axis red or blue, right axis green or orange).
+
+parameters:
+  magnitude:  {label: "Magnitude", color: dodgerblue}
+  n:          {label: "Sérsic index", color: red, ratio_colors: [magenta, black]}
+  r_e_kpc:    {label: "Effective radius [kpc]", color: limegreen, ratio_colors: [blue, crimson],
+               residual: ratio}
+  r_e_arcsec: {label: "Effective radius [arcsec]", color: dodgerblue, log: true, residual: ratio}
+  r_e:        {label: "Effective radius [pix]", color: dodgerblue, residual: ratio}
+  x:          {label: "X center position [pix]", color: dodgerblue}
+  y:          {label: "Y center position [pix]", color: darkorange}
+  axis_ratio: {label: "Axis ratio", color: red}
+  pa_deg:     {label: 'Position angle [$^\circ$]', color: limegreen, period: 180}
+  i_e:        {label: "Effective intensity", color: darkorange, residual: ratio}
+  chi2_nu:    {label: 'Reduced $\chi^2$', color: gray}
+
+pairs:
+  - [n, magnitude]
+  - [r_e_kpc, r_e_arcsec]
+  - [x, y]
+  - [axis_ratio, pa_deg]
+
+comparison: [magnitude, n, r_e_kpc, r_e_arcsec, axis_ratio, pa_deg]

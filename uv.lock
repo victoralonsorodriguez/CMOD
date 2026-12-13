@@ -132,6 +132,7 @@ name = "cmod"
 source = { editable = "." }
 dependencies = [
     { name = "astropy" },
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "photutils" },
@@ -140,11 +141,6 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
     { name = "scipy" },
-]
-
-[package.optional-dependencies]
-plot = [
-    { name = "matplotlib" },
 ]
 
 [package.dev-dependencies]
@@ -160,7 +156,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "astropy", specifier = ">=6.0" },
-    { name = "matplotlib", marker = "extra == 'plot'", specifier = ">=3.8" },
+    { name = "matplotlib", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "photutils", specifier = ">=3.1" },
@@ -170,7 +166,6 @@ requires-dist = [
     { name = "rich", specifier = ">=13" },
     { name = "scipy", specifier = ">=1.11" },
 ]
-provides-extras = ["plot"]
 
 [package.metadata.requires-dev]
 dev = [

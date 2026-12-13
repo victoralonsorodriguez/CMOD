@@ -117,6 +117,8 @@ class RecoverConfig(BaseModel):
     workers: int = Field(default=1, ge=1)
     csv: bool = False
     keep_workdirs: bool = False
+    plot: bool = True
+    """Figures of the results at the end (cmod plot)."""
 
     def redshift_selection(self) -> Any:
         if isinstance(self.redshifts, RedshiftRangeConfig):

@@ -3,8 +3,8 @@
 Features agreed or proposed that are not implemented yet. Physics changes go to
 `physics_backlog.md` instead.
 
-- **`cmod plot RUN_DIR`.** Reproduce the 2025 figures from `results/` (the plot labels and
-  system titles are already in `cmod/data/filters.yaml`).
+- **`cmod plot`:** the other 2025 figures (images, profiles, isophotes, initial conditions)
+  are still to be reproduced.
 - **The stacked MUSE PSF as a named option** instead of a path (`--set psf.path=...` today).
 - **Initial conditions from a file** (2025 `-ic <path>`), besides isophotes and catalogue.
 - **Stages B and C** (synthetic injection and recovery): designed in

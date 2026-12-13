@@ -12,6 +12,7 @@ file (:mod:`cmod.pipeline_config`) holds the stages to run and one section per s
     cmod run configs/pipeline/all_filters.yaml --galaxies M84  # A, B and C into one new run
     cmod recover runs/<run> --resume                           # finish an interrupted stage C
     cmod run --resume runs/<run>                               # finish what is missing
+    cmod plot runs/<run> --programs galfit                     # figures of stage A
     cmod config --stage pipeline configs/pipeline/all_filters.yaml   # resolved settings
     cmod config --defaults --stage C                           # the defaults of a stage
 """
@@ -30,7 +31,14 @@ from rich.console import Console
 from rich.logging import RichHandler
 
 import cmod
-from cmod.config import ConfigError, RunConfig, dump_config, load_config, parse_override
+from cmod.config import (
+    ConfigError,
+    RunConfig,
+    dump_config,
+    load_config,
+    parse_override,
+    read_yaml,
+)
 from cmod.cubes import CubeSearchError, find_cubes
 from cmod.fitting import CENTRE_MODES
 from cmod.progress import ProgressBars
@@ -86,6 +94,12 @@ def _add_fit_arguments(parser: argparse.ArgumentParser) -> None:
         "(chained, 2025) or none (free)",
     )
     parser.add_argument("--raw-dir", type=Path, help="directory with one folder per galaxy")
+    _add_no_plot(parser)
+
+
+def _add_no_plot(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--no-plot", dest="plot", action="store_false", default=None,
+                        help="no figures at the end (cmod plot RUN makes them later)")  # fmt: skip
 
 
 def _add_stage_a_command(parser: argparse.ArgumentParser) -> None:
@@ -146,6 +160,7 @@ def _parser() -> argparse.ArgumentParser:
                          help="realizations to refit (default: all)")  # fmt: skip
     recover.add_argument("--start", choices=["moments", "isophotes", "perturbed_truth", "inout"],
                          help="start of the fits")  # fmt: skip
+    _add_no_plot(recover)
 
     run = commands.add_parser(
         "run", help="a pipeline (stages A, B and C by default) into one run, from pipeline files"
@@ -153,6 +168,22 @@ def _parser() -> argparse.ArgumentParser:
     _add_stage_a_command(run)
     run.add_argument("--stages", nargs="+", choices=STAGES, default=None,
                      help="stages to run (default: those of the pipeline file)")  # fmt: skip
+
+    plot = commands.add_parser("plot", help="figures of the results of a stage of a run")
+    plot.add_argument("source", type=Path, metavar="RUN", help="run directory")
+    plot.add_argument("configs", nargs="*", type=Path, metavar="CONFIG",
+                      help="plot YAML files, applied in order")  # fmt: skip
+    plot.add_argument("--set", dest="overrides", action="append", default=[],
+                      metavar="KEY=VALUE", help="e.g. max_columns=4")  # fmt: skip
+    plot.add_argument("--stage", choices=["A", "C"], default=None,
+                      help="stage to draw (default: every stage with results)")  # fmt: skip
+    plot.add_argument("--galaxies", nargs="+", metavar="GALAXY")
+    plot.add_argument("--filters", nargs="+", metavar="FILTER")
+    plot.add_argument("--programs", nargs="+", choices=["galfit", "imfit"])
+    plot.add_argument("--format", choices=["pdf", "png", "svg"])
+    plot.add_argument("--latex", action="store_true", default=None,
+                      help="render the text with the system LaTeX")  # fmt: skip
+    plot.add_argument("-v", "--verbose", action="store_true", help="debug output on the console")
 
     config = commands.add_parser("config", help="print the resolved configuration of a stage")
     _add_fit_arguments(config)
@@ -163,10 +194,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 FIT_SHORTCUTS = ("name", "galaxies", "filters", "programs", "max_frames", "centre", "workers",
-                 "raw_dir", "runs_dir", "csv", "keep_workdirs")  # fmt: skip
+                 "raw_dir", "runs_dir", "csv", "keep_workdirs", "plot")  # fmt: skip
 """Command-line options of stage A that set the configuration key of the same name."""
 LATER_SHORTCUTS = ("name", "galaxies", "filters", "programs", "redshifts", "realizations",
-                   "workers", "runs_dir", "csv", "keep_workdirs")  # fmt: skip
+                   "workers", "runs_dir", "csv", "keep_workdirs", "plot")  # fmt: skip
 """The same for stages B and C (``--start`` too in C)."""
 
 
@@ -196,7 +227,7 @@ def _config(args: argparse.Namespace) -> RunConfig:
 
 
 SHARED_SHORTCUTS = ("name", "galaxies", "filters", "programs", "workers", "runs_dir", "csv",
-                    "keep_workdirs")  # fmt: skip
+                    "keep_workdirs", "plot")  # fmt: skip
 """Shortcut options that every stage has: with ``cmod run`` they set every stage."""
 
 
@@ -216,7 +247,8 @@ def _pipeline_config(args: argparse.Namespace) -> PipelineConfig:
         if stage == "A" and not resume:
             overrides.append({name: shortcuts})
         elif stage != "A" and shared:
-            overrides.append({name: shared})
+            overrides.append({name: {k: v for k, v in shared.items()
+                                     if stage != "B" or k != "plot"}})  # fmt: skip
     if getattr(args, "stages", None) is not None:
         overrides.append({"stages": args.stages})
     return load_pipeline_config(args.configs, overrides, resume=resume)
@@ -290,6 +322,30 @@ def _with_progress[ReportT](
     return call(None)
 
 
+def _figures(run_dir: Path, stage: Stage, enabled: bool) -> None:
+    """The figures of a stage that just ended (``plot: true``); a figure that fails is only
+    a warning, the results are already written."""
+    if not enabled:
+        return
+    from cmod.plotting import load_plot_config, plot_stage
+
+    try:
+        written = plot_stage(run_dir, stage, load_plot_config())
+    except Exception as exc:  # the stage itself ended
+        logger.warning("no figures of stage %s: %s (cmod plot %s)", stage, exc, run_dir)
+        return
+    if written:
+        logger.info("%d figures in %s", len(written), written[0].parent.parent)
+
+
+def _stored_plot(run_dir: Path, stage: Stage, plot: bool | None) -> bool:
+    """``plot`` of a resumed stage: the option if given, else that of its config.yaml."""
+    if plot is not None:
+        return plot
+    config = output_dir(run_dir, stage) / "config.yaml"
+    return bool(read_yaml(config).get("plot", True)) if config.is_file() else True
+
+
 def _run_synthetic(source: Path, config: SyntheticConfig, argv: Sequence[str],
                    console: Console, new_run: bool = False) -> bool:  # fmt: skip
     from cmod.synthetic_run import synthetic
@@ -305,10 +361,11 @@ def _run_recover(source: Path, config: RecoverConfig, argv: Sequence[str],
 
     report = _with_progress(console, lambda progress: recover(
         source, config, argv=argv, progress=progress, new_run=new_run))  # fmt: skip
+    _figures(report.run_dir, "C", config.plot)
     return report.ok
 
 
-RESUME_OPTIONS = frozenset({"workers"})
+RESUME_OPTIONS = frozenset({"workers", "plot"})
 """Settings that may change when a run is resumed."""
 
 
@@ -346,6 +403,7 @@ def _stage_a(args: argparse.Namespace, config: RunConfig | None, argv: Sequence[
 
         report = _with_progress(console, lambda progress: run(config, argv=argv,
                                                               progress=progress))  # fmt: skip
+        _figures(report.run_dir, "A", config.plot)
         return report.run_dir, report.ok
     run_dir: Path = args.resume
     _, status = _stage_status(run_dir, "A")
@@ -357,6 +415,7 @@ def _stage_a(args: argparse.Namespace, config: RunConfig | None, argv: Sequence[
 
     report = _with_progress(console, lambda progress: resume(
         run_dir, argv=argv, progress=progress, workers=args.workers))  # fmt: skip
+    _figures(run_dir, "A", _stored_plot(run_dir, "A", args.plot))
     return run_dir, report.ok
 
 
@@ -391,7 +450,7 @@ def _pipeline(args: argparse.Namespace, argv: Sequence[str], console: Console) -
             if args.resume is None:
                 raise ConfigError(f"stage {stage} of {run_dir} did not finish ({status}); "
                                   "use --resume")  # fmt: skip
-            ok = _resume_stage(stage, run_dir, args.workers, argv, console) and ok
+            ok = _resume_stage(stage, run_dir, args.workers, argv, console, args.plot) and ok
         elif stage == "B":
             ok = _run_synthetic(run_dir, pipeline.B_synthetic, argv, console) and ok
         else:
@@ -400,7 +459,7 @@ def _pipeline(args: argparse.Namespace, argv: Sequence[str], console: Console) -
 
 
 def _resume_stage(stage: Stage, run_dir: Path, workers: int | None, argv: Sequence[str],
-                  console: Console) -> bool:  # fmt: skip
+                  console: Console, plot: bool | None = None) -> bool:  # fmt: skip
     """Finish an interrupted stage B or C with its own configuration."""
     if stage == "B":
         from cmod.synthetic_run import resume
@@ -409,6 +468,8 @@ def _resume_stage(stage: Stage, run_dir: Path, workers: int | None, argv: Sequen
     logger.info("resuming stage %s of %s with its own configuration", stage, run_dir)
     report = _with_progress(console, lambda progress: resume(
         run_dir, argv=argv, progress=progress, workers=workers))  # fmt: skip
+    if stage == "C":
+        _figures(run_dir, "C", _stored_plot(run_dir, "C", plot))
     return report.ok
 
 
@@ -417,7 +478,8 @@ def _later_stage(args: argparse.Namespace, argv: Sequence[str], console: Console
     if args.resume:
         _check_resume_options(args, LATER_SHORTCUTS)
         stage: Stage = "B" if args.command == "synthetic" else "C"
-        ok = _resume_stage(stage, args.source, args.workers, argv, console)
+        ok = _resume_stage(stage, args.source, args.workers, argv, console,
+                           getattr(args, "plot", None))  # fmt: skip
         return EXIT_OK if ok else EXIT_FAILED_CUBES
     overrides = _overrides(args, LATER_SHORTCUTS)
     if args.command == "synthetic":
@@ -427,6 +489,26 @@ def _later_stage(args: argparse.Namespace, argv: Sequence[str], console: Console
         ok = _run_recover(args.source, _recover_config(args.configs, overrides), argv,
                           console, new_run=args.new_run)  # fmt: skip
     return EXIT_OK if ok else EXIT_FAILED_CUBES
+
+
+PLOT_SHORTCUTS = ("galaxies", "filters", "programs", "format", "latex")
+
+
+def _plot(args: argparse.Namespace) -> int:
+    """``cmod plot``: the figures of one stage, or of every stage of the run with results."""
+    from cmod.plotting import load_plot_config, plot_stage
+
+    config = load_plot_config(args.configs, _overrides(args, PLOT_SHORTCUTS))
+    stages: list[Stage] = [args.stage] if args.stage else [
+        s for s in ("A", "C") if (output_dir(args.source, s) / "results").is_dir()
+    ]  # fmt: skip
+    if not stages:
+        raise ConfigError(f"{args.source} has no results of stage A or C to draw")
+    for stage in stages:
+        written = plot_stage(args.source, stage, config)
+        logger.info("stage %s: %d figures in %s", stage, len(written),
+                    written[0].parent.parent if written else args.source)  # fmt: skip
+    return EXIT_OK
 
 
 def _print_config(args: argparse.Namespace) -> int:
@@ -471,6 +553,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command in ("synthetic", "recover"):
             return _later_stage(args, command, console)
+        if args.command == "plot":
+            return _plot(args)
         return _pipeline(args, command, console)
     except (ConfigError, CubeSearchError) as exc:
         logger.error("%s", exc)

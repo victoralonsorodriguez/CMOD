@@ -244,7 +244,7 @@ uv run cmod synthetic runs/<run> configs/B_synthetic/all_filters.yaml       # B_
 uv run cmod synthetic runs/<run> --redshifts 0.5 1.0 2.0 --realizations 5 --workers 4
 uv run cmod recover runs/<run> configs/C_recovery/all_filters.yaml         # C_recovery/
 uv run cmod recover runs/<run> --new-run --start inout --name inout   # another refit, new run
-uv run --extra plot python scripts/plot_injection.py runs/<run>   # C_recovery/figures
+uv run python scripts/plot_injection.py runs/<run>   # C_recovery/figures
 ```
 
 Each writes its folder into the run it reads (`--new-run`: into a new run directory, whose
@@ -286,6 +286,66 @@ df.attrs["provenance"]["M84"]  # version, commit, inputs
 ```
 
 The columns are described in [outputs.md](outputs.md).
+
+## Figures: `cmod plot`
+
+Stages A and C draw their figures when they end (`A_fit/figures/`, `C_recovery/figures/`), so
+`cmod fit`, `cmod recover` and `cmod run` leave them with the results; `plot: false` (also in
+the `run` section) or `--no-plot` skips them. A figure that fails is only a warning. `cmod plot`
+draws them again, e.g. with other pairs or format, without fitting anything:
+
+```bash
+uv run cmod plot runs/<run>                           # every stage with results (A and C)
+uv run cmod plot runs/<run> --stage C                 # one stage
+uv run cmod plot runs/<run> --programs galfit --filters F150W F444W --format png
+uv run cmod plot runs/<run> my_plots.yaml --set "pairs=[[n, magnitude]]" --latex
+```
+
+The figure of the 2024 analysis, from `results/` into `figures/` of the stage: one panel per
+filter (a row per photometric system, at most `max_columns` a row), two parameters per panel,
+each on its own y axis and colour, the redshift at the bottom and the emitted wavelength (nm)
+at the top. The ticks go evenly from the minimum to the maximum of every axis, so both are read
+at a glance; failed fits are left out. Four kinds of figure (`layouts`, all by default), each
+in its own folder of `figures/`, one per galaxy and program:
+
+- `by_pair/<galaxy>_<program>_<left>_<right>.pdf`: one figure per pair of parameters, every
+  filter (a row per system);
+- `by_system/<galaxy>_<program>_<system>.pdf`: one figure per photometric system, its filters as
+  columns and every pair as its own row;
+- `ratios/<galaxy>_<program>_<system>.pdf`: one figure per system with, for each parameter of
+  `ratios` (n and R_e in kpc), each filter over the reddest filter of the system at the same z
+  (left axis, coloured) and over itself at z = 0 (right axis, black), as in 2024;
+- `comparison/` (stage C only): one parameter per panel and one y axis, so every curve shares
+  the same range: stage A (the galaxy at its local distance, the `intrinsic_*` columns) as a
+  dashed grey line, the injected truth of stage B (the `true_*` columns: the stage-A fit at that
+  z, with the dimmed magnitude and the size in arcsec at the distance of z) as a black line and
+  the recovered values as points. Stage A and the truth differ only where the distance enters
+  (magnitude, R_e in arcsec); in kpc and for n, q and PA they are the same curve. Under every
+  panel, the residual: recovered over truth for sizes, recovered minus truth otherwise (PA
+  wrapped to ±90°), with a line where they agree (`residual` and `period` of each parameter in
+  plots.yaml; `residuals: false` leaves it out). `comparison/by_parameter/<galaxy>_<program>_<parameter>.pdf` has
+  every filter, `comparison/by_system/<galaxy>_<program>_<system>.pdf` every parameter of
+  `comparison` (magnitude, n, R_e in kpc and arcsec, q, PA) for one system. With several
+  realizations the points are their median and the bars their 16th to 84th percentiles.
+
+The default pairs (n and magnitude, R_e in kpc and arcsec, x and y, q and PA) and the style of
+every parameter (label, colour, marker, `log` axis: R_e in arcsec is logarithmic, from the
+local distance at z = 0 to tenths of an arcsec) are in `cmod/data/plots.yaml`; a plot file
+changes any of them:
+
+```yaml
+pairs: [[n, r_e_kpc], [magnitude, chi2_nu]]
+parameters:
+  n: {label: "Sérsic index", color: black}
+max_columns: 4
+layouts: [by_system, ratios]
+ratios: [n, r_e_kpc, axis_ratio]
+latex: true          # text rendered by the system LaTeX (math in labels as $...$)
+```
+
+`--stage C` draws the recovered parameters of `C_recovery/results/` the same way into
+`C_recovery/figures/`, with the median of the realizations that converged at every z (the
+title says how many), and adds the `comparison/` figures.
 
 ## Development
 
