@@ -20,6 +20,9 @@ A_fit/             stage A, Sérsic fits of the MUSE cubes (cmod fit)
   work/<galaxy>/<filter>/<program>/
                    PSF and the input/output files of every failed fit (of every fit with
                    keep_workdirs: true), one folder per frame (z0.05/, ...)
+  figures/by_pair/, by_system/, ratios/
+                   parameters against z, one panel per filter (cmod plot): one figure per
+                   pair, per photometric system, and of ratios between filters
 B_synthetic/       stage B, synthetic cubes (cmod synthetic)
   config.yaml      resolved stage-B configuration
   manifest.json    the stage-A run it starts from (path, md5 of its results), the target of
@@ -39,7 +42,9 @@ C_recovery/        stage C, refit of the synthetic cubes (cmod recover)
                    parameters with errors, status, reason, chi2_nu
   checkpoints/     each cube's table as soon as it ends; removed once results/ is
                    written, kept if the stage is interrupted (--resume)
-  figures/         intrinsic / injected / recovered curves (scripts/plot_injection.py)
+  figures/         recovered parameters against z (cmod plot, as stage A) and
+                   comparison/{by_parameter,by_system}/: truth and recovered; intrinsic /
+                   injected / recovered curves (scripts/plot_injection.py)
   logs/, work/     one log per synthetic cube; fit directories of failed fits
 ```
 

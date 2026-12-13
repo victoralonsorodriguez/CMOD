@@ -68,6 +68,7 @@ A_fit/checkpoints/<gal>_<filter>_<program>.parquet   each cube's table as soon a
                          removed once results/ is written, kept if the run is interrupted
 A_fit/results/<gal>.parquet  one table per galaxy: every filter, program, stage and z
 A_fit/work/<gal>/<filter>/<program>/   PSF and fit directories of failed fits
+A_fit/figures/           parameters against z, one panel per filter (cmod plot RUN)
 B_synthetic/             stage B: truth/, synthetic/ (FITS cubes), logs/, manifest, config
 C_recovery/              stage C: results/, figures/, logs/, work/, manifest, config
 ```

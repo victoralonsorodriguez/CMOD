@@ -2,7 +2,7 @@
 
 One figure per (galaxy, filter, program), saved next to the results::
 
-    uv run --extra plot python scripts/plot_injection.py runs/<run>  # <run>/C_recovery/figures
+    uv run python scripts/plot_injection.py runs/<run>  # <run>/C_recovery/figures
 
 Panels: R_e (kpc), R_e (arcsec, log scale), n, q, PA and total magnitude. In kpc the intrinsic
 and injected curves are the same by construction (the galaxy keeps its physical size); in

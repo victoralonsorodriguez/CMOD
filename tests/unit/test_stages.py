@@ -243,3 +243,14 @@ def test_stage_commands_take_the_run_section_and_their_own_of_a_pipeline_file(
     pipeline.write_text("run: {seed: 1}\n")  # a key of one stage in run
     with pytest.raises(ConfigError):
         cli._stage_settings([pipeline], "B")
+
+
+def test_the_plot_setting_of_run_goes_to_stages_a_and_c(tmp_path: Path) -> None:
+    path = tmp_path / "p.yaml"
+    path.write_text("run: {plot: false}\n")
+    config = load_pipeline_config([path])
+    assert (config.A_fit.plot, config.C_recovery.plot) == (False, False)
+    assert cli._stage_settings([path], "B") == [{}]  # stage B has no figures
+    args = cli._parser().parse_args(["run", "--no-plot"])
+    config = cli._pipeline_config(args)
+    assert (config.A_fit.plot, config.C_recovery.plot) == (False, False)

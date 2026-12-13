@@ -18,11 +18,13 @@ uv run cmod fit configs/A_fit/m84_validation.yaml
 uv run cmod synthetic runs/<run> --redshifts 0.5 1.0 2.0   # stage B into that run
 uv run cmod recover runs/<run>                             # stage C into that run
 uv run cmod run configs/pipeline/all_filters.yaml --galaxies M84   # A, B and C
+uv run cmod plot runs/<run>                                # figures again (made at the end)
 ```
 
 Each run writes a new `runs/<date>_<name>/` with `cmod.log` and one folder per stage
 (`A_fit/`, `B_synthetic/`, `C_recovery/`) with the results (one parquet table per galaxy),
-the resolved configuration, a manifest with the provenance and the log.
+the resolved configuration, a manifest with the provenance, the log and (stages A and C) the
+figures.
 
 ## Documentation
 

@@ -127,6 +127,7 @@ class RunConfig(_Strict):
     workers: PositiveInt = Field(default=1, description="cubes fitted in parallel")
     csv: bool = False
     keep_workdirs: bool = False
+    plot: bool = Field(default=True, description="figures of the results at the end (cmod plot)")
 
     # input cubes
     pixel_scale: PositiveFloat = Field(default=0.2, description="arcsec/pixel")

@@ -54,6 +54,8 @@ class RunSection(BaseModel):
     workers: int | None = None
     csv: bool | None = None
     keep_workdirs: bool | None = None
+    plot: bool | None = None
+    """Figures at the end of stages A and C (stage B has none)."""
 
 
 class PipelineConfig(BaseModel):
@@ -90,6 +92,9 @@ def _read_pipeline(path: Path) -> dict[str, Any]:
     return data
 
 
+NOT_B = frozenset({"plot"})
+"""Settings of the run section that stage B does not have."""
+
 PIPELINE_KEYS = frozenset({"stages", "run", *STAGE_DIRS.values()})
 """Top-level keys of a pipeline file (a stage file has none of them)."""
 
@@ -112,7 +117,8 @@ def stage_settings(paths: Sequence[Path], stage: Stage) -> list[dict[str, Any]]:
         data = read_yaml(path)
         if PIPELINE_KEYS & set(data):
             data = _read_pipeline(path)
-            data = merge_settings(_shared(data), data.get(STAGE_DIRS[stage]) or {})
+            shared = {k: v for k, v in _shared(data).items() if stage != "B" or k not in NOT_B}
+            data = merge_settings(shared, data.get(STAGE_DIRS[stage]) or {})
         layers.append(data)
     return layers
 
@@ -141,5 +147,6 @@ def load_pipeline_config(
     common = _shared(data)
     for stage, name in STAGE_DIRS.items():
         if not (resume and stage == "A"):
-            data[name] = merge_settings(common, data.get(name) or {})
+            shared = {k: v for k, v in common.items() if stage != "B" or k not in NOT_B}
+            data[name] = merge_settings(shared, data.get(name) or {})
     return load_model(PipelineConfig, (), [data])

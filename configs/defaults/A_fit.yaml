@@ -14,6 +14,7 @@ max_frames: null
 workers: 1
 csv: false
 keep_workdirs: false
+plot: true
 pixel_scale: 0.2
 zeropoint: 25.0
 median_kernel: 3

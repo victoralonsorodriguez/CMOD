@@ -1,6 +1,6 @@
 # Milestone 4 of docs/injection.md: IC719 F444W, every frame up to z = 2, sigma = 0.01
 #   uv run cmod run configs/pipeline/ic719_f444w_poc.yaml
-#   uv run --extra plot python scripts/plot_injection.py runs/<that run>
+#   uv run python scripts/plot_injection.py runs/<that run>
 stages: [A, B, C]
 run: {name: ic719_f444w_poc, galaxies: [IC719], filters: [F444W], workers: 4, csv: true}
 A_fit:

@@ -30,3 +30,4 @@ imfit_max_threads: 1
 workers: 1
 csv: false
 keep_workdirs: false
+plot: true
